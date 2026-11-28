@@ -110,6 +110,6 @@ describe('napijegy állapota és beléptetési döntés', () => {
     ).toEqual({ kind: 'TREATMENT_SELECTION', passes });
     expect(
       resolveArrivalEntitlement({ memberships: [], passes }, new Date('2026-11-26T18:30:00.000Z')),
-    ).toEqual({ kind: 'DENIED', reason: 'NO_VALID_PASS' });
+    ).toEqual({ kind: 'DENIED', reason: 'PASS_EXPIRED' });
   });
 });

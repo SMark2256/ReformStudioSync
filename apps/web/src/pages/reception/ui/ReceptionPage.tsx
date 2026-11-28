@@ -462,8 +462,11 @@ export const ReceptionPage: React.FC = () => {
     },
   });
 
+  // A teljes vendéglistából (TICKET-18): a kereső szűrt listájából a beolvasott vendég hiányozhat,
+  // és akkor a gyorsgombok modáljai nem vele nyíltak meg.
   const lastIdentifiedGuest = lastCheckIn?.guestId
-    ? (guestsQuery.data ?? []).find((g) => g.id === lastCheckIn.guestId) ?? null
+    ? (pickerGuestsQuery.data ?? []).find((g) => g.id === lastCheckIn.guestId) ??
+      null
     : null;
 
   const dashboard = todayDashboardQuery.data;

@@ -255,7 +255,7 @@ describe('resolveCheckInAccess — jogosultság + tartozás (TICKET-15)', () => 
       { ...base, memberships: [], passes: [], dues: [due(10)], override: true },
       NOW,
     );
-    expect(res.entitlement).toEqual({ kind: 'DENIED', reason: 'NO_VALID_PASS' });
+    expect(res.entitlement).toEqual({ kind: 'DENIED', reason: 'NO_PASS' });
     expect(res.overridden).toBe(false);
   });
 });

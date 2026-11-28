@@ -412,6 +412,8 @@ export interface LoggedCheckInDto {
   reversalReason?: string | null;
   /** A beléptetéshez tartozó látogatás; sztornókor törlődik. */
   visitId?: string | null;
+  /** Csak ha igaz: kivételes beengedéssel történt (TICKET-18, a `CHECKIN_OVERRIDE` auditból). */
+  overridden?: boolean;
   createdAt: string;
 }
 

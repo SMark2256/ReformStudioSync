@@ -216,6 +216,7 @@ export const ReceptionDeskTab: React.FC<ReceptionDeskTabProps> = ({
               guest={lastIdentifiedGuest}
               onOpenGuest={onOpenGuest}
               onOpenDeduct={onOpenDeduct}
+              onOpenPayment={onOpenPayment}
               onRevoke={onRevoke}
               onForceDuplicate={onForceDuplicate}
               onOverride={onOverride}

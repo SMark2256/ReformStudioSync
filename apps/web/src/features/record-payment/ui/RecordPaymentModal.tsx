@@ -2,10 +2,16 @@ import {
   GuestDto,
   GuestPassDto,
   MembershipDueStatus,
+  PassStatus,
   PaymentMethod,
 } from '@reform/shared';
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { GuestPicker, getPassDebtView } from '@/entities/guest';
+import {
+  GuestPicker,
+  getPassDebtView,
+  PASS_STATUS_BADGE,
+  withSelectableGuest,
+} from '@/entities/guest';
 import {
   Button,
   Dialog,
@@ -88,7 +94,9 @@ export const RecordPaymentModal: React.FC<RecordPaymentModalProps> = ({
   const [showAmountError, setShowAmountError] = useState(false);
   const amountInputRef = useRef<HTMLInputElement>(null);
 
-  const selectedGuest = guests.find((g) => g.id === selectedGuestId) ?? null;
+  const guestOptions = withSelectableGuest(guests, initialGuest);
+  const selectedGuest =
+    guestOptions.find((g) => g.id === selectedGuestId) ?? null;
 
   const openDues = (selectedGuest?.memberships ?? []).flatMap((m) =>
     (m.dues ?? []).filter(
@@ -177,7 +185,7 @@ export const RecordPaymentModal: React.FC<RecordPaymentModalProps> = ({
           className="flex min-h-0 flex-1 flex-col">
           <DialogBody className="space-y-4">
             <GuestPicker
-              guests={guests}
+              guests={guestOptions}
               value={selectedGuestId}
               onChange={setSelectedGuestId}
             />
@@ -261,6 +269,8 @@ export const RecordPaymentModal: React.FC<RecordPaymentModalProps> = ({
                         <SelectItem key={p.id} value={p.id}>
                           {p.passTemplateName} (
                           {new Date(p.createdAt).toLocaleDateString('hu-HU')})
+                          {p.status !== PassStatus.ACTIVE &&
+                            `, ${PASS_STATUS_BADGE[p.status].label.toLowerCase()}`}
                           {debt.kind === 'outstanding' &&
                             `, hátralék: ${debt.debtHuf.toLocaleString('hu-HU')} Ft`}
                           {debt.kind === 'unknown' && ', hátralék nem ismert'}

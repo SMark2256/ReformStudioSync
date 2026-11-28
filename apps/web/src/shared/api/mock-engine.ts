@@ -2685,7 +2685,15 @@ class MockStudioEngine {
 
   getTodayCheckIns(): LoggedCheckInDto[] {
     const state = this.load();
-    return state.checkIns;
+    // Kivételes beengedés jelölése (TICKET-18), mint az API-n: a `CHECKIN_OVERRIDE` auditból.
+    const overriddenIds = new Set(
+      state.auditLogs
+        .filter((a) => a.action === 'CHECKIN_OVERRIDE' && a.entityType === 'LoggedCheckIn')
+        .map((a) => a.entityId),
+    );
+    return state.checkIns.map((c) =>
+      overriddenIds.has(c.id) ? { ...c, overridden: true } : c,
+    );
   }
 
   recordPayment(input: RecordPaymentRequestDto): PaymentDto {

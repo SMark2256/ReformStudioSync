@@ -9,7 +9,11 @@ import {
   womenOnlyAccess,
 } from '@reform/shared';
 import React, { useEffect, useId, useState } from 'react';
-import { formatPassExpiry, GuestPicker } from '@/entities/guest';
+import {
+  formatPassExpiry,
+  GuestPicker,
+  withSelectableGuest,
+} from '@/entities/guest';
 import {
   Alert,
   AlertDescription,
@@ -93,7 +97,9 @@ export const DeductTreatmentModal: React.FC<DeductTreatmentModalProps> = ({
     setSelectedServiceId(defaultService?.id ?? '');
   }, [isOpen, initialGuest, initialServiceId]);
 
-  const selectedGuest = guests.find((g) => g.id === selectedGuestId) ?? null;
+  const guestOptions = withSelectableGuest(guests, initialGuest);
+  const selectedGuest =
+    guestOptions.find((g) => g.id === selectedGuestId) ?? null;
 
   // Csak nőknek szóló kezelés és ilyen szolgáltatáshoz kötött bérlet férfi vendéggel nem választható
   // (TICKET-42, a szerver is ellenőrzi).
@@ -184,7 +190,7 @@ export const DeductTreatmentModal: React.FC<DeductTreatmentModalProps> = ({
 
             <div className="flex flex-col gap-1.5">
               <GuestPicker
-                guests={guests}
+                guests={guestOptions}
                 value={selectedGuestId}
                 onChange={setSelectedGuestId}
                 describeGuest={(g) =>
