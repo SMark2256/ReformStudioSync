@@ -574,6 +574,20 @@ export class CheckInsService {
       take: 100,
     });
 
+    // Kivételes beengedés jelölése (TICKET-18): a `CHECKIN_OVERRIDE` auditból, egy lekérdezéssel.
+    const overrides = logs.length
+      ? await this.prisma.auditLog.findMany({
+          where: {
+            studioId,
+            action: 'CHECKIN_OVERRIDE',
+            entityType: 'LoggedCheckIn',
+            entityId: { in: logs.map((l) => l.id) },
+          },
+          select: { entityId: true },
+        })
+      : [];
+    const overriddenIds = new Set(overrides.map((a) => a.entityId));
+
     return logs.map((l) => ({
       id: l.id,
       studioId: l.studioId,
@@ -589,6 +603,7 @@ export class CheckInsService {
       staffName: l.user.name,
       status: l.status as unknown as CheckInStatus,
       reason: l.reason,
+      ...(overriddenIds.has(l.id) && { overridden: true }),
       createdAt: l.createdAt.toISOString(),
     }));
   }

@@ -148,4 +148,22 @@ describe('mock-engine — tartozás miatti elutasítás és kivételes beengedé
       expect(log.details).toContain('Indoklás: Részletet hozza');
     });
   });
+
+  describe('napi lista (TICKET-18)', () => {
+    it('a kivételes beengedés a napi listában `overridden` jelölést kap, a többi tétel nem', () => {
+      const normal = mockStudioEngine.scanCheckIn({ barcode: '100001' });
+      expect(normal.status).toBe(CheckInStatus.SUCCESS);
+      tick();
+      const forced = mockStudioEngine.scanCheckIn({
+        barcode: '100003',
+        forceOverride: true,
+        overrideReason: 'Holnap rendezi',
+      });
+      const today = mockStudioEngine.getTodayCheckIns();
+      expect(today.find((c) => c.id === forced.checkInId)?.overridden).toBe(true);
+      const plain = today.find((c) => c.id === normal.checkInId);
+      expect(plain).toBeDefined();
+      expect(plain?.overridden).toBeUndefined();
+    });
+  });
 });

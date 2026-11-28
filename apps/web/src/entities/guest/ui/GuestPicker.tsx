@@ -1,7 +1,8 @@
 import { GuestDto } from '@reform/shared';
 import React, { useId, useState } from 'react';
-import { Button, Label, SearchInput } from '@/shared/ui';
+import { Badge, Button, Label, SearchInput } from '@/shared/ui';
 import { matchesGuestSearch } from '../model/guestSearch';
+import { getGuestPassSummary } from '../model/passStatus';
 
 // Ennyi találat látszik egyszerre; a többihez pontosítani kell a keresést.
 const MAX_VISIBLE_GUESTS = 6;
@@ -66,6 +67,8 @@ export const GuestPicker: React.FC<GuestPickerProps> = ({
       >
         {visible.map((g) => {
           const extra = describeGuest?.(g);
+          // Lejárt vagy elfogyott bérlet: jelölve, nem aktívként (TICKET-18).
+          const summary = getGuestPassSummary(g);
           return (
             <Button
               key={g.id}
@@ -74,8 +77,13 @@ export const GuestPicker: React.FC<GuestPickerProps> = ({
               onClick={() => onChange(g.id)}
               className={optionClassName}
             >
-              <span className="text-[13px] font-semibold text-foreground">
+              <span className="flex flex-wrap items-center gap-2 text-[13px] font-semibold text-foreground">
                 {g.lastName} {g.firstName}
+                {summary.filter === 'expired' && (
+                  <Badge variant={summary.badge.variant}>
+                    {summary.badge.label}
+                  </Badge>
+                )}
               </span>
               <span className="text-xs font-normal text-muted-foreground">
                 #{g.barcode}

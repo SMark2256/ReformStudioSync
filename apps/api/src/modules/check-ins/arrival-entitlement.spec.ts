@@ -130,4 +130,25 @@ describe('resolveArrivalEntitlement — vonalkódos beolvasás döntése (TICKET
     ).toEqual({ kind: 'DENIED', reason: 'NO_VALID_PASS' });
     expect(ARRIVAL_DENIED_MESSAGES.PASS_FROZEN).toContain('fagyasztva');
   });
+
+  it('elutasítás oka a legutóbbi bérlet szerint (TICKET-18): lejárt, elfogyott, nincs semmi', () => {
+    const expired = pass({ id: 'old', expirationDate: daysFromNow(-1) });
+    const depleted = pass({ id: 'new', remainingPasses: 0 });
+    const resolve = (passes: ReturnType<typeof pass>[]) =>
+      resolveArrivalEntitlement({ memberships: [], passes }, NOW);
+
+    expect(resolve([expired])).toEqual({ kind: 'DENIED', reason: 'PASS_EXPIRED' });
+    // A legkésőbb lejáró bérlet számít: a régi lejárt mellett az új elfogyott.
+    expect(resolve([expired, depleted])).toEqual({ kind: 'DENIED', reason: 'PASS_DEPLETED' });
+    // Sztornózott bérlet nem takarja el a lejártat.
+    expect(
+      resolve([expired, pass({ id: 'storno', cancelledAt: daysFromNow(-2) })]),
+    ).toEqual({ kind: 'DENIED', reason: 'PASS_EXPIRED' });
+    expect(resolve([])).toEqual({ kind: 'DENIED', reason: 'NO_PASS' });
+    // Még nem kezdődött bérlet: általános ok.
+    expect(resolve([pass({ startDate: daysFromNow(2) })])).toEqual({
+      kind: 'DENIED',
+      reason: 'NO_VALID_PASS',
+    });
+  });
 });

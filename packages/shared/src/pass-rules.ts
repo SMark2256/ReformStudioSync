@@ -154,6 +154,13 @@ export type ArrivalDeniedReason =
   | 'WOMEN_ONLY'
   | 'PASS_FROZEN'
   | 'MEMBERSHIP_PAUSED'
+  /** A legkésőbb lejáró bérlet lejárt (TICKET-18). */
+  | 'PASS_EXPIRED'
+  /** A legkésőbb lejáró bérlet alkalmai elfogytak (TICKET-18). */
+  | 'PASS_DEPLETED'
+  /** Nincs se bérlet, se tagság (TICKET-18). */
+  | 'NO_PASS'
+  /** Egyéb: pl. még nem kezdődött vagy sztornózott bérlet, megszűnt tagság. */
   | 'NO_VALID_PASS'
   | DebtDeniedReason;
 
@@ -162,6 +169,9 @@ export const ARRIVAL_DENIED_MESSAGES: Record<ArrivalDeniedReason, string> = {
   WOMEN_ONLY: APP_ERROR_CATALOG['CHECKIN.WOMEN_ONLY'].message,
   PASS_FROZEN: 'A vendég bérlete jelenleg fagyasztva van (szünetel).',
   MEMBERSHIP_PAUSED: 'A vendég havi tagsága jelenleg szüneteltetve van.',
+  PASS_EXPIRED: 'A vendég bérlete lejárt, nincs érvényes bérlete vagy aktív tagsága.',
+  PASS_DEPLETED: 'A vendég bérletének alkalmai elfogytak, nincs érvényes bérlete.',
+  NO_PASS: 'A vendégnek nincs bérlete vagy tagsága.',
   NO_VALID_PASS:
     'Nincs érvényes bérlet vagy aktív tagság (lejárt vagy elfogytak az alkalmak)!',
   DUES_OVERDUE: 'Havi tagdíj-elmaradás a türelmi időn túl.',
@@ -186,7 +196,8 @@ export type ArrivalEntitlement<P, M> =
  * 1. aktív havi tagság → köredzés belépés;
  * 2. különben a leghamarabb lejáró, köredzésre érvényes időalapú bérlet → köredzés belépés;
  * 3. különben ha van érvényes (aktív) bérlet → kezelésválasztás, a leghamarabb lejáró elöl;
- * 4. különben elutasítás (fagyasztott bérlet, szüneteltetett tagság vagy nincs érvényes bérlet).
+ * 4. különben elutasítás: fagyasztott bérlet, szüneteltetett tagság, a legkésőbb lejáró bérlet
+ *    lejárt vagy elfogyott, nincs semmi, vagy egyéb ok (TICKET-18).
  * A beolvasás soha nem von le alkalmat; az a kezelésválasztó megerősítésekor történik.
  */
 export function resolveArrivalEntitlement<
@@ -242,6 +253,17 @@ export function resolveArrivalEntitlement<
   if (memberships.some((m) => m.status === MembershipStatus.PAUSED)) {
     return { kind: 'DENIED', reason: 'MEMBERSHIP_PAUSED' };
   }
+  if (input.passes.length === 0 && input.memberships.length === 0) {
+    return { kind: 'DENIED', reason: 'NO_PASS' };
+  }
+  // A recepciónak a legutóbbi (legkésőbb lejáró), nem sztornózott bérlet sorsa a beszédes ok.
+  const latest = input.passes.filter((p) => !p.cancelledAt).sort(
+    (a, b) =>
+      new Date(b.expirationDate).getTime() - new Date(a.expirationDate).getTime(),
+  )[0];
+  const latestStatus = latest && getPassStatus(latest, now);
+  if (latestStatus === PassStatus.EXPIRED) return { kind: 'DENIED', reason: 'PASS_EXPIRED' };
+  if (latestStatus === PassStatus.DEPLETED) return { kind: 'DENIED', reason: 'PASS_DEPLETED' };
   return { kind: 'DENIED', reason: 'NO_VALID_PASS' };
 }
 

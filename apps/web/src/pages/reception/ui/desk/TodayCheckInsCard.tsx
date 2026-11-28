@@ -8,6 +8,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@/shared/ui';
+import { CHECK_IN_OVERRIDE_TEXTS } from '../../model/checkInOverrideTexts';
 import { CHECK_IN_STATUS_BADGES } from './checkInStatus';
 
 interface TodayCheckInsCardProps {
@@ -15,7 +16,7 @@ interface TodayCheckInsCardProps {
   onRevoke: (checkInId: string) => void;
 }
 
-// A mai érkezések és kezelések naplója, sikeres tételnél sztornóval.
+// A mai érkezések és kezelések naplója, sikeres tételnél sztornóval, a kivételes beengedés jelölésével.
 export const TodayCheckInsCard: React.FC<TodayCheckInsCardProps> = ({
   checkIns,
   onRevoke,
@@ -49,6 +50,12 @@ export const TodayCheckInsCard: React.FC<TodayCheckInsCardProps> = ({
                     {log.serviceName && (
                       <Badge variant="secondary" dot={false}>
                         {log.serviceName}
+                      </Badge>
+                    )}
+                    {/* A szerver a `CHECKIN_OVERRIDE` auditból jelöli (TICKET-18); sztornó után is marad. */}
+                    {log.overridden && (
+                      <Badge variant="warning">
+                        {CHECK_IN_OVERRIDE_TEXTS.overriddenBadge}
                       </Badge>
                     )}
                   </div>

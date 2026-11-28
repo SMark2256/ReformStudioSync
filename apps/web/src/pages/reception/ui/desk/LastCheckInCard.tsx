@@ -4,7 +4,14 @@ import {
   greetingForCheckIn,
   GuestDto,
 } from '@reform/shared';
-import { AlertTriangle, RotateCcw, ShieldCheck, Ticket, Users } from 'lucide-react';
+import {
+  AlertTriangle,
+  RotateCcw,
+  ShieldCheck,
+  Ticket,
+  Users,
+  Wallet,
+} from 'lucide-react';
 import React from 'react';
 import { isTestEnvironment } from '@/shared/api';
 import {
@@ -23,10 +30,20 @@ import {
 } from '@/shared/ui';
 import {
   CHECK_IN_OVERRIDE_TEXTS,
-  DEBT_DENIED_REASON_LABELS,
+  DENIED_REASON_LABELS,
+  LAST_CHECK_IN_TEXTS as T,
 } from '../../model/checkInOverrideTexts';
+import {
+  deniedReasonCodes,
+  hasCheckInDebt,
+  lastCheckInPrimaryAction,
+  type LastCheckInPrimaryAction,
+} from '../../model/lastCheckInActions';
 import { CHECK_IN_STATUS_BADGES } from './checkInStatus';
 import { formatHuf } from './format';
+
+// A gyorsgombok sorrendje; az elsődleges ezek közül a sor végére kerül (UI-specifikáció 5.1).
+const QUICK_ACTIONS = ['deduct', 'payment', 'sell'] as const;
 
 interface LastCheckInCardProps {
   lastCheckIn: CheckInResultPayload | null;
@@ -34,6 +51,8 @@ interface LastCheckInCardProps {
   guest: GuestDto | null;
   onOpenGuest: (guest: GuestDto) => void;
   onOpenDeduct: (guest: GuestDto) => void;
+  /** Befizetés a beolvasott vendégnek (TICKET-18), tartozásnál ez az elsődleges gyorsgomb. */
+  onOpenPayment: (guest: GuestDto) => void;
   onRevoke: (checkInId: string) => void;
   onForceDuplicate: (barcode: string) => void;
   /** Tartozás miatti elutasításnál (TICKET-15): a kivételes beengedés dialógusa. */
@@ -47,6 +66,7 @@ export const LastCheckInCard: React.FC<LastCheckInCardProps> = ({
   guest,
   onOpenGuest,
   onOpenDeduct,
+  onOpenPayment,
   onRevoke,
   onForceDuplicate,
   onOverride,
@@ -64,6 +84,55 @@ export const LastCheckInCard: React.FC<LastCheckInCardProps> = ({
   const hasPassDebt = (lastCheckIn?.passDebtHuf ?? 0) > 0;
   // Tartozás miatti elutasítás (TICKET-15): az ok a szervertől, kivételes beengedéssel feloldható.
   const canOverride = isDenied && !!lastCheckIn?.overrideAllowed;
+  // Az ok szerinti elsődleges gyorsgomb (TICKET-18); a `primary` a gombsor végére kerül.
+  const primaryAction = lastCheckIn && lastCheckInPrimaryAction(lastCheckIn);
+  const reasonLabels = lastCheckIn
+    ? deniedReasonCodes(lastCheckIn).map((code) => DENIED_REASON_LABELS[code])
+    : [];
+  const isTreatmentOnly =
+    lastCheckIn?.status === CheckInStatus.TREATMENT_SELECTION_REQUIRED;
+
+  // Gyorsgombok (TICKET-18): Alkalom levonása, Befizetés (elutasításnál), Új bérlet.
+  const quickButton = (action: NonNullable<LastCheckInPrimaryAction>) => {
+    const variant = primaryAction === action ? 'primary' : 'secondary';
+    if (action === 'deduct') {
+      return (
+        guest && (
+          <Button size="sm" variant={variant} onClick={() => onOpenDeduct(guest)}>
+            <Ticket aria-hidden strokeWidth={1.75} />
+            {T.deduct}
+          </Button>
+        )
+      );
+    }
+    if (action === 'payment') {
+      return (
+        guest &&
+        isDenied && (
+          <Button size="sm" variant={variant} onClick={() => onOpenPayment(guest)}>
+            <Wallet aria-hidden strokeWidth={1.75} />
+            {T.payment}
+          </Button>
+        )
+      );
+    }
+    return (
+      lastCheckIn?.guestId && (
+        <Button
+          size="sm"
+          variant={variant}
+          onClick={() =>
+            onOpenSellForGuestId(
+              lastCheckIn.guestId!,
+              lastCheckIn.suggestedRenewalTemplateId,
+            )
+          }
+        >
+          {T.sell}
+        </Button>
+      )
+    );
+  };
 
   return (
     <Card data-tour="reception.last-check-in">
@@ -118,13 +187,11 @@ export const LastCheckInCard: React.FC<LastCheckInCardProps> = ({
                 <p className="font-mono text-xs text-muted-foreground">
                   #{lastCheckIn.barcode}
                 </p>
-                {canOverride ? (
+                {reasonLabels.length > 0 ? (
                   <p className="mt-1 text-[13px] text-foreground">
                     <span className="font-medium">
                       {CHECK_IN_OVERRIDE_TEXTS.deniedReasonTitle}:{' '}
-                      {(lastCheckIn.debtReasons ?? [])
-                        .map((r) => DEBT_DENIED_REASON_LABELS[r])
-                        .join(', ')}
+                      {reasonLabels.join(', ')}
                     </span>
                     {lastCheckIn.reason && (
                       <span className="block text-muted-foreground">
@@ -132,17 +199,24 @@ export const LastCheckInCard: React.FC<LastCheckInCardProps> = ({
                       </span>
                     )}
                   </p>
+                ) : isTreatmentOnly ? (
+                  <p className="mt-1 text-[13px] text-foreground">
+                    <span className="font-medium">{T.treatmentOnlyTitle}</span>
+                    <span className="block text-muted-foreground">
+                      {T.treatmentOnlyHint}
+                    </span>
+                  </p>
                 ) : (
                   <p className="mt-1 text-[13px] text-foreground">
                     {lastCheckIn.passName ??
                       lastCheckIn.reason ??
-                      'Nincs aktív bérlet'}
+                      T.noActivePass}
                   </p>
                 )}
               </div>
             </div>
 
-            {(hasOverdueDues || hasPassDebt || lastCheckIn.passDebtUnknown) && (
+            {hasCheckInDebt(lastCheckIn) && (
               <Alert variant="destructive">
                 <AlertTriangle aria-hidden strokeWidth={1.75} />
                 <AlertDescription>
@@ -191,16 +265,10 @@ export const LastCheckInCard: React.FC<LastCheckInCardProps> = ({
 
             <div className="flex flex-wrap items-center gap-2">
               {guest && (
-                <>
-                  <Button size="sm" onClick={() => onOpenGuest(guest)}>
-                    <Users aria-hidden strokeWidth={1.75} />
-                    Adatlap
-                  </Button>
-                  <Button size="sm" onClick={() => onOpenDeduct(guest)}>
-                    <Ticket aria-hidden strokeWidth={1.75} />
-                    Kezelés levonása
-                  </Button>
-                </>
+                <Button size="sm" onClick={() => onOpenGuest(guest)}>
+                  <Users aria-hidden strokeWidth={1.75} />
+                  {T.guestSheet}
+                </Button>
               )}
 
               {lastCheckIn.status === CheckInStatus.SUCCESS &&
@@ -224,30 +292,16 @@ export const LastCheckInCard: React.FC<LastCheckInCardProps> = ({
               )}
 
               {canOverride && (
-                <Button
-                  size="sm"
-                  variant="primary"
-                  onClick={() => onOverride(lastCheckIn)}
-                >
+                <Button size="sm" onClick={() => onOverride(lastCheckIn)}>
                   <ShieldCheck aria-hidden strokeWidth={1.75} />
                   {CHECK_IN_OVERRIDE_TEXTS.action}
                 </Button>
               )}
 
-              {lastCheckIn.guestId && (
-                <Button
-                  size="sm"
-                  variant={isDenied && !canOverride ? 'primary' : 'secondary'}
-                  onClick={() =>
-                    onOpenSellForGuestId(
-                      lastCheckIn.guestId!,
-                      lastCheckIn.suggestedRenewalTemplateId,
-                    )
-                  }
-                >
-                  Új bérlet eladása
-                </Button>
-              )}
+              {QUICK_ACTIONS.filter((a) => a !== primaryAction).map((a) => (
+                <React.Fragment key={a}>{quickButton(a)}</React.Fragment>
+              ))}
+              {primaryAction && quickButton(primaryAction)}
             </div>
           </div>
         )}

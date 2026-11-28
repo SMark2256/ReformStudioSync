@@ -1,5 +1,6 @@
 export { DigitalPassCardModal } from './ui/DigitalPassCardModal';
 export { GuestPicker } from './ui/GuestPicker';
+export { withSelectableGuest } from './model/guestSearch';
 export {
   formatPassExpiry,
   formatRemainingPasses,

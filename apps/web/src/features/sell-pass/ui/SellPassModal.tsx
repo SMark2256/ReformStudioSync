@@ -7,7 +7,7 @@ import {
 } from '@reform/shared';
 import { Banknote, Building2, CreditCard } from 'lucide-react';
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { GuestPicker } from '@/entities/guest';
+import { GuestPicker, withSelectableGuest } from '@/entities/guest';
 import {
   Alert,
   AlertDescription,
@@ -83,11 +83,7 @@ export const SellPassModal: React.FC<SellPassModalProps> = ({
   const [showPaidError, setShowPaidError] = useState(false);
   const paidInputRef = useRef<HTMLInputElement>(null);
 
-  // Az előre kiválasztott vendég akkor is választható, ha a lista (még) nem tartalmazza.
-  const guestOptions =
-    initialGuest && !guests.some((g) => g.id === initialGuest.id)
-      ? [initialGuest, ...guests]
-      : guests;
+  const guestOptions = withSelectableGuest(guests, initialGuest);
   const selectedGuest =
     guestOptions.find((g) => g.id === selectedGuestId) ?? null;
 

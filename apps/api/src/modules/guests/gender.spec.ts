@@ -165,7 +165,7 @@ describe('resolveArrivalEntitlement — csak nőknek szóló tagság és bérlet
     ]);
   });
 
-  it('férfi vendég lejárt női bérlettel: nem WOMEN_ONLY, hanem nincs érvényes bérlet', () => {
+  it('férfi vendég lejárt női bérlettel: nem WOMEN_ONLY, hanem lejárt bérlet', () => {
     expect(
       resolveArrivalEntitlement(
         {
@@ -175,6 +175,6 @@ describe('resolveArrivalEntitlement — csak nőknek szóló tagság és bérlet
         },
         now,
       ),
-    ).toEqual({ kind: 'DENIED', reason: 'NO_VALID_PASS' });
+    ).toEqual({ kind: 'DENIED', reason: 'PASS_EXPIRED' });
   });
 });

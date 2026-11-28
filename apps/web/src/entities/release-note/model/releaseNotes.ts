@@ -109,6 +109,36 @@ export const getJiraIssueUrl = (jiraKey: string): string =>
 
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    id: 'v0.3-reception-denied-reason',
+    version: '0.3',
+    date: '2026-11-28',
+    kind: 'IMPROVEMENT',
+    title: 'Elutasítás oka és gyorsgombok a recepción',
+    summary:
+      'Elutasított beolvasásnál látszik az ok, és egy gombnyomással jöhet a befizetés, az új bérlet vagy a levonás.',
+    details: [
+      'Az elutasító kártya minden esetben megmondja az okot: tartozás (összeggel és napokkal), lejárt bérlet, elfogyott alkalmak, nincs bérlet, fagyasztott bérlet vagy szüneteltetett tagság.',
+      'Gyorsgombok a beolvasott vendéggel: Befizetés, Új bérlet eladása, Alkalom levonása. Tartozásnál a Befizetés, lejárt vagy hiányzó bérletnél az Új bérlet a kiemelt gomb.',
+      'Csak kezelésre szóló bérletnél a kártya jelzi, hogy a belépés a kezelés levonásával rögzül.',
+      'A mai érkezések listájában a kivételesen beengedett vendég jelölést kap.',
+      'A lejárt vagy elfogyott bérlet a vendégkeresőben és a vendégválasztóban „Lejárt” / „Nincs alkalom” jelöléssel látszik, nem aktívként.',
+    ],
+    jiraKey: 'TICKET-18',
+  },
+  {
+    id: 'v0.3-reception-modal-guest',
+    version: '0.3',
+    date: '2026-11-28',
+    kind: 'FIX',
+    title: 'A gyorsgombok a beolvasott vendéggel nyílnak',
+    summary:
+      'A Befizetés és az Alkalom levonása ablak a beolvasott vendéggel nyílik, nem a lista első vendégével.',
+    details: [
+      'Ha a vendégkeresőben szűrés volt, vagy a vendég nem szerepelt a választó listájában, az ablak korábban a lista első vendégét jelölte ki.',
+    ],
+    jiraKey: 'TICKET-18',
+  },
+  {
     id: 'v0.3-debt-entry-rule',
     version: '0.3',
     date: '2026-11-26',

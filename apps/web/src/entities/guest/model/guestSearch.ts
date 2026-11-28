@@ -24,3 +24,15 @@ export const matchesGuestSearch = (guest: GuestDto, query: string): boolean => {
     digitsOf(guest.phone).includes(qDigits)
   );
 };
+
+/**
+ * A modál vendéglistája: az előre kiválasztott (pl. beolvasott) vendég akkor is választható, ha a
+ * lista (még) nem tartalmazza (TICKET-4, TICKET-18).
+ */
+export const withSelectableGuest = (
+  guests: GuestDto[],
+  initialGuest: GuestDto | null,
+): GuestDto[] =>
+  initialGuest && !guests.some((g) => g.id === initialGuest.id)
+    ? [initialGuest, ...guests]
+    : guests;
