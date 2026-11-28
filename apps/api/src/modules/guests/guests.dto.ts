@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { DocumentType, GuestStatus, Role } from '@reform/shared';
+import { DocumentType, Gender, GuestStatus, Role } from '@reform/shared';
 import {
+  IsBoolean,
   IsDateString,
   IsEmail,
   IsEnum,
@@ -51,6 +52,14 @@ export class CreateGuestDto {
   @IsString()
   nameDay?: string | null;
 
+  @ApiProperty({
+    enum: Gender,
+    description:
+      'Új vendégnél kötelező; a felület a keresztnévből előtölti (inferGenderFromFirstName).',
+  })
+  @IsEnum(Gender, { message: 'A vendég nemének megadása kötelező.' })
+  gender: Gender;
+
   @ApiPropertyOptional({ enum: GuestStatus, default: GuestStatus.ACTIVE })
   @IsOptional()
   @IsEnum(GuestStatus)
@@ -60,6 +69,14 @@ export class CreateGuestDto {
   @IsOptional()
   @IsString()
   notes?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Hozzájárul-e a marketing levelekhez (születés- és névnapi, csoportos levél; TICKET-55).',
+  })
+  @IsOptional()
+  @IsBoolean()
+  marketingConsent?: boolean;
 }
 
 export class UpdateGuestDto {
@@ -98,6 +115,11 @@ export class UpdateGuestDto {
   @IsString()
   nameDay?: string | null;
 
+  @ApiPropertyOptional({ enum: Gender })
+  @IsOptional()
+  @IsEnum(Gender)
+  gender?: Gender;
+
   @ApiPropertyOptional({ enum: GuestStatus })
   @IsOptional()
   @IsEnum(GuestStatus)
@@ -107,6 +129,14 @@ export class UpdateGuestDto {
   @IsOptional()
   @IsString()
   notes?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Hozzájárul-e a marketing levelekhez (születés- és névnapi, csoportos levél; TICKET-55).',
+  })
+  @IsOptional()
+  @IsBoolean()
+  marketingConsent?: boolean;
 }
 
 export class CreateMeasurementDto {
@@ -149,6 +179,31 @@ export class CreateMeasurementDto {
   @IsOptional()
   @IsNumber()
   chestCm?: number | null;
+
+  // TICKET-56: Omron mérő és a felvételi körfogatok.
+  @IsOptional()
+  @IsNumber()
+  bmi?: number | null;
+
+  @IsOptional()
+  @IsNumber()
+  skeletalMusclePct?: number | null;
+
+  @IsOptional()
+  @IsNumber()
+  restingMetabolismKcal?: number | null;
+
+  @IsOptional()
+  @IsNumber()
+  abdomenCm?: number | null;
+
+  @IsOptional()
+  @IsNumber()
+  aboveKneeCm?: number | null;
+
+  @IsOptional()
+  @IsNumber()
+  calfCm?: number | null;
 
   @IsOptional()
   @IsString()
@@ -230,14 +285,4 @@ export class CreateGuestNoteDto {
   @IsString()
   @IsNotEmpty({ message: 'A megjegyzés szövege nem lehet üres.' })
   content: string;
-}
-
-export class SendGuestMessageDto {
-  @IsString()
-  @IsNotEmpty()
-  subject: string;
-
-  @IsString()
-  @IsNotEmpty()
-  messageType: string;
 }

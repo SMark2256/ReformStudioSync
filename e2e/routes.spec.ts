@@ -6,7 +6,7 @@ test.describe('Közvetlen linkek frissítéskor', () => {
     await expect(page).toHaveURL(/\/login$/);
     await page.reload();
     await expect(page).toHaveURL(/\/login$/);
-    await expect(page.getByRole('button', { name: 'Belépés a Recepciós Pultra' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Kód küldése' })).toBeVisible();
   });
 
   test('/login frissítés után is betölt', async ({ page }) => {
@@ -40,7 +40,7 @@ test.describe('Közvetlen linkek frissítéskor', () => {
   test('/reception frissítés után is a recepciós pultot mutatja', async ({ page }) => {
     await loginToReception(page);
     await page.reload();
-    await expect(page.getByRole('heading', { name: /Vonalkódos Köredzés Érkezés/ })).toBeVisible();
-    await expect(page.getByText('Bejelentkezve: ReformStudio Adminisztrátor')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Vonalkódos beléptetés' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Bejelentkezett felhasználó' })).toContainText('Demó Munkatárs');
   });
 });

@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   Patch,
@@ -18,7 +19,6 @@ import {
   CreateGuestNoteDto,
   CreateGuestPhotoDto,
   CreateMeasurementDto,
-  SendGuestMessageDto,
   SignGuestDocumentDto,
   UpdateGuestDto,
 } from './guests.dto';
@@ -77,7 +77,7 @@ export class GuestsController {
     @Body() dto: UpdateGuestDto,
     @CurrentUser() user: AuthUserDto,
   ) {
-    return this.guestsService.update(id, dto, user.studioId);
+    return this.guestsService.update(id, dto, user.studioId, user.id);
   }
 
   @Post('guests/:id/measurements')
@@ -88,6 +88,19 @@ export class GuestsController {
     @CurrentUser() user: AuthUserDto,
   ) {
     return this.guestsService.addMeasurement(id, dto, user.id);
+  }
+
+  @Delete('guests/:id/measurements/:measurementId')
+  @ApiOperation({
+    summary:
+      'Hibásan rögzített mérés törlése; adminisztrátor vagy a rögzítő munkatárs (TICKET-8)',
+  })
+  deleteMeasurement(
+    @Param('id') id: string,
+    @Param('measurementId') measurementId: string,
+    @CurrentUser() user: AuthUserDto,
+  ) {
+    return this.guestsService.deleteMeasurement(id, measurementId, user);
   }
 
   @Post('guests/:id/photos')
@@ -132,14 +145,5 @@ export class GuestsController {
     @CurrentUser() user: AuthUserDto,
   ) {
     return this.guestsService.addInternalNote(id, dto, user.id);
-  }
-
-  @Post('guests/:id/messages')
-  @ApiOperation({ summary: 'E-mail értesítés kiküldése és naplózása (message_logs)' })
-  sendMessage(
-    @Param('id') id: string,
-    @Body() dto: SendGuestMessageDto,
-  ) {
-    return this.guestsService.sendGuestEmailLog(id, dto);
   }
 }

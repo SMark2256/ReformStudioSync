@@ -1,10 +1,59 @@
 import {
   GuestDto,
+  GuestPassDto,
   MembershipDueStatus,
+  PassStatus,
   PaymentMethod,
 } from '@reform/shared';
-import { Banknote, Building2, CreditCard, Wallet, X } from 'lucide-react';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
+import {
+  GuestPicker,
+  getPassDebtView,
+  PASS_STATUS_BADGE,
+  withSelectableGuest,
+} from '@/entities/guest';
+import {
+  Button,
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogSummary,
+  DialogTitle,
+  Input,
+  Label,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  ToggleGroup,
+  ToggleGroupItem,
+} from '@/shared/ui';
+import { cn } from '@/shared/lib/utils';
+
+type TargetType = 'DUE' | 'PASS' | 'CUSTOM';
+
+const PAYMENT_METHODS = [
+  { id: PaymentMethod.CASH, label: 'Készpénz' },
+  { id: PaymentMethod.POS_CARD, label: 'Bankkártya' },
+  { id: PaymentMethod.BANK_TRANSFER, label: 'Átutalás' },
+];
+
+const fieldGroupClassName = 'flex flex-col gap-1.5';
+
+const isValidAmount = (amountHuf: number) =>
+  Number.isInteger(amountHuf) && amountHuf >= 1;
+
+const DEFAULT_AMOUNT_HUF = 22000;
+
+/** Bérlet választásakor a szerver adta hátralék az előtöltött összeg (TICKET-14). */
+const passDefaultAmount = (pass: GuestPassDto | undefined) => {
+  const debt = pass && getPassDebtView(pass);
+  return debt?.kind === 'outstanding' ? debt.debtHuf : DEFAULT_AMOUNT_HUF;
+};
 
 interface RecordPaymentModalProps {
   isOpen: boolean;
@@ -32,19 +81,22 @@ export const RecordPaymentModal: React.FC<RecordPaymentModalProps> = ({
   onClose,
   onConfirmPayment,
 }) => {
+  const fieldId = useId();
   const [selectedGuestId, setSelectedGuestId] = useState<string>('');
-  const [targetType, setTargetType] = useState<'DUE' | 'PASS' | 'CUSTOM'>(
-    'DUE',
-  );
+  const [targetType, setTargetType] = useState<TargetType>('DUE');
   const [selectedDueId, setSelectedDueId] = useState<string>('');
   const [selectedPassId, setSelectedPassId] = useState<string>('');
-  const [amountHuf, setAmountHuf] = useState<number>(22000);
+  const [amountHuf, setAmountHuf] = useState<number>(DEFAULT_AMOUNT_HUF);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(
     PaymentMethod.CASH,
   );
   const [note, setNote] = useState<string>('');
+  const [showAmountError, setShowAmountError] = useState(false);
+  const amountInputRef = useRef<HTMLInputElement>(null);
 
-  const selectedGuest = guests.find((g) => g.id === selectedGuestId) ?? null;
+  const guestOptions = withSelectableGuest(guests, initialGuest);
+  const selectedGuest =
+    guestOptions.find((g) => g.id === selectedGuestId) ?? null;
 
   const openDues = (selectedGuest?.memberships ?? []).flatMap((m) =>
     (m.dues ?? []).filter(
@@ -59,6 +111,7 @@ export const RecordPaymentModal: React.FC<RecordPaymentModalProps> = ({
     const g = initialGuest ?? guests[0] ?? null;
     setSelectedGuestId(g?.id ?? '');
     setNote('');
+    setShowAmountError(false);
   }, [isOpen, initialGuest]);
 
   useEffect(() => {
@@ -78,20 +131,32 @@ export const RecordPaymentModal: React.FC<RecordPaymentModalProps> = ({
       setSelectedDueId(chosenDue.id);
       setAmountHuf(chosenDue.remainingHuf);
     } else if ((selectedGuest.passes ?? []).length > 0) {
+      // A hátralékos bérlet kerül előre, ha van ilyen.
+      const passes = selectedGuest.passes!;
+      const pass =
+        passes.find((p) => getPassDebtView(p).kind === 'outstanding') ??
+        passes[0];
       setTargetType('PASS');
-      setSelectedPassId(selectedGuest.passes![0].id);
-      setAmountHuf(22000);
+      setSelectedPassId(pass.id);
+      setAmountHuf(passDefaultAmount(pass));
     } else {
       setTargetType('CUSTOM');
-      setAmountHuf(22000);
+      setAmountHuf(DEFAULT_AMOUNT_HUF);
     }
   }, [selectedGuestId, preselectedDueId]);
 
   if (!isOpen) return null;
 
+  const amountInvalid = showAmountError && !isValidAmount(amountHuf);
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedGuestId || amountHuf <= 0) return;
+    if (!isValidAmount(amountHuf)) {
+      setShowAmountError(true);
+      amountInputRef.current?.focus();
+      return;
+    }
+    if (!selectedGuestId) return;
 
     onConfirmPayment({
       guestId: selectedGuestId,
@@ -104,209 +169,205 @@ export const RecordPaymentModal: React.FC<RecordPaymentModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm overflow-y-auto">
-      <div className="my-8 w-full max-w-xl overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 px-6 py-4 text-slate-900 dark:text-white">
-          <div className="flex items-center gap-2.5">
-            <Wallet className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
-            <div>
-              <h3 className="text-lg font-semibold text-slate-900 dark:text-white">
-                Befizetés Rögzítése & Tagdíj Elszámolás
-              </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Készpénz, bankkártya vagy átutalás hozzárendelése havi tagdíjhoz vagy bérlethez
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-500 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white"
-          >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent onInteractOutside={(e) => e.preventDefault()}>
+        <DialogHeader>
+          <DialogTitle>Befizetés rögzítése</DialogTitle>
+          <DialogDescription>
+            Készpénz, bankkártya vagy átutalás hozzárendelése havi tagdíjhoz
+            vagy bérlethez.
+          </DialogDescription>
+        </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-4">
-          <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
-              1. Vendég Kiválasztása
-            </label>
-            <select
+        <form
+          onSubmit={handleSubmit}
+          noValidate
+          className="flex min-h-0 flex-1 flex-col">
+          <DialogBody className="space-y-4">
+            <GuestPicker
+              guests={guestOptions}
               value={selectedGuestId}
-              onChange={(e) => setSelectedGuestId(e.target.value)}
-              className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2.5 text-sm font-semibold text-slate-900 dark:text-white"
-            >
-              {guests.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.lastName} {g.firstName} (#{g.barcode})
-                </option>
-              ))}
-            </select>
-          </div>
+              onChange={setSelectedGuestId}
+            />
 
-          <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
-              2. Befizetés Célja (Payment Allocation)
-            </label>
-            <div className="grid grid-cols-3 gap-2 mb-3">
-              {[
-                { id: 'DUE', label: `Havi Tagdíj (${openDues.length})` },
-                { id: 'PASS', label: 'Meglévő Bérlethez' },
-                { id: 'CUSTOM', label: 'Egyéb Befizetés' },
-              ].map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() =>
-                    setTargetType(t.id as 'DUE' | 'PASS' | 'CUSTOM')
-                  }
-                  className={`rounded-xl border py-2 px-2 text-xs font-bold transition ${
-                    targetType === t.id
-                      ? 'border-emerald-600 bg-emerald-600 text-white'
-                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200'
-                  }`}
-                >
-                  {t.label}
-                </button>
-              ))}
+            <div className={fieldGroupClassName}>
+              <span
+                id={`${fieldId}-target`}
+                className="text-xs font-semibold text-muted-foreground"
+              >
+                A befizetés célja
+              </span>
+              <ToggleGroup
+                type="single"
+                aria-labelledby={`${fieldId}-target`}
+                value={targetType}
+                onValueChange={(value) =>
+                  value && setTargetType(value as TargetType)
+                }
+              >
+                <ToggleGroupItem value="DUE">
+                  Tagdíj ({openDues.length})
+                </ToggleGroupItem>
+                <ToggleGroupItem value="PASS">Bérlet</ToggleGroupItem>
+                <ToggleGroupItem value="CUSTOM">Egyéb</ToggleGroupItem>
+              </ToggleGroup>
             </div>
 
-            {targetType === 'DUE' && (
-              <div>
-                {openDues.length === 0 ? (
-                  <p className="rounded-xl bg-slate-50 dark:bg-slate-800 p-3 text-xs text-slate-500">
-                    Ennek a vendégnek jelenleg nincs nyitott havi tagdíj-esedékessége.
-                  </p>
-                ) : (
-                  <select
+            {targetType === 'DUE' &&
+              (openDues.length === 0 ? (
+                <p className="text-[13px] text-muted-foreground">
+                  Ennek a vendégnek nincs nyitott havi tagdíja.
+                </p>
+              ) : (
+                <div className={fieldGroupClassName}>
+                  <Label htmlFor={`${fieldId}-due`}>Tagdíj</Label>
+                  <Select
                     value={selectedDueId}
-                    onChange={(e) => {
-                      setSelectedDueId(e.target.value);
-                      const d = openDues.find((x) => x.id === e.target.value);
+                    onValueChange={(value) => {
+                      setSelectedDueId(value);
+                      const d = openDues.find((x) => x.id === value);
                       if (d) setAmountHuf(d.remainingHuf);
                     }}
-                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-sm text-slate-900 dark:text-white"
                   >
-                    {openDues.map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {d.period} havi tagdíj — Hátralék:{' '}
-                        {d.remainingHuf.toLocaleString('hu-HU')} Ft (Összesen:{' '}
-                        {d.amountHuf.toLocaleString('hu-HU')} Ft)
-                      </option>
-                    ))}
-                  </select>
-                )}
+                    <SelectTrigger id={`${fieldId}-due`}>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {openDues.map((d) => (
+                        <SelectItem key={d.id} value={d.id}>
+                          {d.period} havi tagdíj, hátralék:{' '}
+                          {d.remainingHuf.toLocaleString('hu-HU')} Ft (összesen:{' '}
+                          {d.amountHuf.toLocaleString('hu-HU')} Ft)
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              ))}
+
+            {targetType === 'PASS' && (
+              <div className={fieldGroupClassName}>
+                <Label htmlFor={`${fieldId}-pass`}>Bérlet</Label>
+                <Select
+                  value={selectedPassId}
+                  onValueChange={(value) => {
+                    setSelectedPassId(value);
+                    setAmountHuf(
+                      passDefaultAmount(
+                        selectedGuest?.passes?.find((p) => p.id === value),
+                      ),
+                    );
+                  }}
+                >
+                  <SelectTrigger id={`${fieldId}-pass`}>
+                    <SelectValue placeholder="Válassz bérletet" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {(selectedGuest?.passes ?? []).map((p) => {
+                      const debt = getPassDebtView(p);
+                      return (
+                        <SelectItem key={p.id} value={p.id}>
+                          {p.passTemplateName} (
+                          {new Date(p.createdAt).toLocaleDateString('hu-HU')})
+                          {p.status !== PassStatus.ACTIVE &&
+                            `, ${PASS_STATUS_BADGE[p.status].label.toLowerCase()}`}
+                          {debt.kind === 'outstanding' &&
+                            `, hátralék: ${debt.debtHuf.toLocaleString('hu-HU')} Ft`}
+                          {debt.kind === 'unknown' && ', hátralék nem ismert'}
+                        </SelectItem>
+                      );
+                    })}
+                  </SelectContent>
+                </Select>
               </div>
             )}
 
-            {targetType === 'PASS' && (
-              <select
-                value={selectedPassId}
-                onChange={(e) => setSelectedPassId(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-sm text-slate-900 dark:text-white"
+            <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+              <div className={fieldGroupClassName}>
+                <Label htmlFor={`${fieldId}-amount`}>
+                  Fizetett összeg (Ft)
+                </Label>
+                {/* Az ellenőrzést az `isValidAmount` végzi (`noValidate`); a `min` és a `required`
+                    csak a léptetőnek és a felolvasónak szól. Lépésköz nincs: bármely egész Ft jó. */}
+                <Input
+                  ref={amountInputRef}
+                  id={`${fieldId}-amount`}
+                  type="number"
+                  min={1}
+                  required
+                  value={amountHuf}
+                  onChange={(e) => setAmountHuf(Number(e.target.value))}
+                  aria-invalid={amountInvalid}
+                  aria-describedby={`${fieldId}-amount-hint`}
+                  className="tabular-nums"
+                />
+                <span
+                  id={`${fieldId}-amount-hint`}
+                  className={cn(
+                    'text-xs',
+                    amountInvalid ? 'text-destructive' : 'text-muted-foreground',
+                  )}
+                >
+                  {amountInvalid
+                    ? 'A fizetett összeg legalább 1 Ft-os egész szám legyen. Add meg a befizetett összeget.'
+                    : 'Részbefizetés és túlfizetés is rögzíthető.'}
+                </span>
+              </div>
+
+              <div className={fieldGroupClassName}>
+                <Label htmlFor={`${fieldId}-note`}>Megjegyzés</Label>
+                <Input
+                  id={`${fieldId}-note`}
+                  data-barcode-ignore
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  placeholder="Pl. havi tagdíj, részbefizetés"
+                />
+              </div>
+            </div>
+
+            <div className={fieldGroupClassName}>
+              <span
+                id={`${fieldId}-method`}
+                className="text-xs font-semibold text-muted-foreground"
               >
-                {(selectedGuest?.passes ?? []).map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.passTemplateName} ({new Date(p.createdAt).toLocaleDateString('hu-HU')})
-                  </option>
-                ))}
-              </select>
-            )}
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
-                Fizetett összeg (Ft, egész forintban)
-              </label>
-              <input
-                type="number"
-                min={1}
-                step={100}
-                required
-                value={amountHuf}
-                onChange={(e) => setAmountHuf(Number(e.target.value))}
-                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-base font-extrabold text-slate-900 dark:text-white"
-              />
-              <span className="text-[11px] text-slate-400">
-                Részbefizetés és túlfizetés is rögzíthető.
+                Fizetési mód
               </span>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
-                Megjegyzés
-              </label>
-              <input
-                type="text"
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                placeholder="Pl. Havi tagdíj / Részbefizetés..."
-                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-sm text-slate-900 dark:text-white"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">
-              3. Fizetési Mód
-            </label>
-            <div className="grid grid-cols-3 gap-2.5">
-              {[
-                { id: PaymentMethod.CASH, label: 'Készpénz', icon: Banknote },
-                {
-                  id: PaymentMethod.POS_CARD,
-                  label: 'Bankkártya',
-                  icon: CreditCard,
-                },
-                {
-                  id: PaymentMethod.BANK_TRANSFER,
-                  label: 'Átutalás',
-                  icon: Building2,
-                },
-              ].map((m) => {
-                const Icon = m.icon;
-                const active = paymentMethod === m.id;
-                return (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => setPaymentMethod(m.id)}
-                    className={`flex flex-col items-center justify-center gap-1 rounded-xl border py-2.5 px-2 text-xs font-semibold transition-all ${
-                      active
-                        ? 'border-emerald-600 bg-emerald-600 text-white shadow-sm'
-                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200'
-                    }`}
-                  >
-                    <Icon className="h-4 w-4" />
+              <ToggleGroup
+                type="single"
+                aria-labelledby={`${fieldId}-method`}
+                value={paymentMethod}
+                onValueChange={(value) =>
+                  value && setPaymentMethod(value as PaymentMethod)
+                }
+              >
+                {PAYMENT_METHODS.map((m) => (
+                  <ToggleGroupItem key={m.id} value={m.id}>
                     {m.label}
-                  </button>
-                );
-              })}
+                  </ToggleGroupItem>
+                ))}
+              </ToggleGroup>
             </div>
-          </div>
+          </DialogBody>
 
-          <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100 dark:border-slate-800">
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-2 text-sm font-medium text-slate-700 dark:text-slate-200"
-            >
+          <DialogFooter>
+            <DialogSummary
+              label="Rögzítendő összeg"
+              value={`${amountHuf.toLocaleString('hu-HU')} Ft`}
+            />
+            <Button variant="secondary" onClick={onClose}>
               Mégse
-            </button>
-            <button
+            </Button>
+            <Button
               type="submit"
-              disabled={isSubmitting || amountHuf <= 0}
-              className="rounded-xl bg-emerald-600 px-5 py-2 text-sm font-bold text-white hover:bg-emerald-500 disabled:opacity-50"
+              variant="primary"
+              disabled={isSubmitting}
             >
-              {isSubmitting
-                ? 'Rögzítés...'
-                : `Befizetés Rögzítése (${amountHuf.toLocaleString('hu-HU')} Ft)`}
-            </button>
-          </div>
+              {isSubmitting ? 'Rögzítés...' : 'Befizetés rögzítése'}
+            </Button>
+          </DialogFooter>
         </form>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 };

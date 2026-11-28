@@ -17,7 +17,7 @@ import {
 import { describe, expect, it } from 'vitest';
 
 const codes = Object.keys(APP_ERROR_CATALOG) as AppErrorCode[];
-const AREAS = ['COMMON', 'AUTH', 'GUEST', 'PASS', 'CHECKIN', 'MEMBERSHIP', 'PAYMENT'];
+const AREAS = ['COMMON', 'AUTH', 'GUEST', 'PASS', 'CHECKIN', 'MEMBERSHIP', 'PAYMENT', 'MAIL', 'INTAKE', 'STORAGE', 'BOOKING'];
 
 describe('Hibakatalógus', () => {
   it.each(codes)('%s: TERÜLET.OK formátum, ismert terület', (code) => {
@@ -40,7 +40,7 @@ describe('Hibakatalógus', () => {
   it('csak a lejárt munkamenet és az inaktív fiók vezet kijelentkeztetésre', () => {
     const loginCodes = codes.filter((c) => APP_ERROR_CATALOG[c].action === 'login');
     expect(loginCodes.sort()).toEqual(['AUTH.ACCOUNT_INACTIVE', 'AUTH.UNAUTHENTICATED']);
-    expect(APP_ERROR_CATALOG['AUTH.INVALID_CREDENTIALS'].action).toBe('notify');
+    expect(APP_ERROR_CATALOG['AUTH.CODE_INVALID'].action).toBe('notify');
   });
 });
 

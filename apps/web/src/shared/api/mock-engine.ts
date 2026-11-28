@@ -1,6 +1,30 @@
 import {
   appError,
+  applyTourEvent,
+  ARRIVAL_DENIED_MESSAGES,
   AuditLogDto,
+  AuthUserDto,
+  type BookingRuleSettings,
+  canDeleteMeasurement,
+  checkInOverrideAuditDetails,
+  CheckInOverrideRequestDto,
+  computePassDebt,
+  computeRemainingPasses,
+  countActiveDeductions,
+  DAY_TICKET_DURATION_DAYS,
+  DAY_TICKET_TOTAL_PASSES,
+  dayTicketValidUntil,
+  debtDeniedMessage,
+  DEFAULT_OPENING_HOURS,
+  type EntryDebt,
+  evaluateEntryDebt,
+  getPassStatus,
+  type HolidayOverrideInput,
+  isOccasionPassType,
+  isPassOpen,
+  nextPassDebtSince,
+  passCoversService,
+  passDeductionError,
   CheckInResultPayload,
   CheckInRevokedPayload,
   CheckInStatus,
@@ -10,50 +34,81 @@ import {
   DEFAULT_MONITOR_GREETING_SECONDS,
   DEFAULT_STUDIO_ID,
   DisplayDeviceDto,
+  DisplayDeviceKind,
   DisplayDeviceStatus,
   DocumentStatus,
   DocumentType,
   DUPLICATE_SCAN_COOLDOWN_SECONDS,
   EXPIRING_SOON_THRESHOLD_DAYS,
+  formatPeriod,
+  frozenDaysBetween,
+  getDueDate,
+  getMembershipStatusTimestamps,
+  getMissingDues,
+  getOverdueBucket,
+  getOverdueDays,
+  getStudioDate,
+  greetingFields,
+  inferGenderFromFirstName,
+  Gender,
   GuestDocumentDto,
   GuestDto,
   GuestNoteDto,
   GuestPassDto,
   GuestPhotoDto,
   GuestStatus,
+  isBirthdayToday,
+  isDueRemovableOnStop,
+  isPassFreezable,
   LoggedCheckInDto,
   MeasurementDto,
   MembershipDto,
   MembershipDueDto,
   MembershipDueStatus,
   MembershipStatus,
-  MessageLogDto,
   MessageStatus,
   MonitorDeviceRevokedPayload,
   MonitorTestPingPayload,
+  normalizeOverrideReason,
   OfflineScanItemDto,
   OfflineSyncResponseDto,
   OverdueBucket,
   OverdueReportDto,
   OverdueSummaryItemDto,
   PairDisplayResponseDto,
+  PassStatus,
   PassTemplateDto,
   PassType,
   PassUsageLogDto,
   PaymentDto,
   PaymentMethod,
+  pickCircuitMembershipService,
   RecordPaymentRequestDto,
+  readTourState,
+  resolveCheckInAccess,
   Role,
   ServiceCategory,
   ServiceDto,
+  StoredTourState,
+  stopsBilling,
+  summarizePassDebts,
   TodayDashboardDto,
+  TOUR_ID_PATTERN,
+  TOUR_STEP_MAX,
+  TourEventDto,
+  TourStateDto,
+  toGuestArrivals,
   VisitDto,
   VisitType,
+  womenOnlyAccess,
 } from '@reform/shared';
 import { broadcastToLocalMonitors } from '@/shared/lib/monitor-channel';
 
-const STORAGE_KEY = 'reform-studio-mock-sandbox-v2';
+// v4: havi tagdíj-pótlás (TICKET-13) és naplóból számolt alkalom (TICKET-16); a régi tárolt állapot nem konzisztens vele.
+const STORAGE_KEY = 'reform-studio-mock-sandbox-v4';
 const MONITOR_CONFIG_KEY = 'reform-studio-monitor-greeting-seconds';
+/** A látott oldalbemutatók (`GET/POST /tours` párja); a demó adatbázis visszaállítása nem törli. */
+const TOURS_KEY = 'reform-studio-mock-tours';
 
 export interface MockDatabaseState {
   services: ServiceDto[];
@@ -66,15 +121,212 @@ export interface MockDatabaseState {
   devices: DisplayDeviceDto[];
 }
 
+/** A napijegy lejáratához szükséges nyitvatartás: heti beállítás és a napi felülírások. */
+type StudioHours = [Pick<BookingRuleSettings, 'openingHours'>, HolidayOverrideInput[]];
+
 function addDays(base: Date, days: number): string {
   return new Date(base.getTime() + days * 24 * 60 * 60 * 1000).toISOString();
 }
 
-export function getOverdueBucketForDays(days: number): OverdueBucket {
-  if (days <= 0) return OverdueBucket.NONE;
-  if (days <= 5) return OverdueBucket.DAYS_1_5;
-  if (days <= 15) return OverdueBucket.DAYS_6_15;
-  return OverdueBucket.DAYS_OVER_15;
+/**
+ * A bérlet számolt mezői a naplóból, ugyanazzal a szabállyal, mint az API-n (TICKET-16):
+ * hátralévő = összes − nem visszavont levonások; aktív = nincs sztornózva és van alkalom.
+ */
+function syncPassState(pass: GuestPassDto, now = new Date()): GuestPassDto {
+  const logs = pass.usageLogs ?? [];
+  const remaining = computeRemainingPasses(pass.totalPasses, logs);
+  pass.remainingPasses = remaining;
+  pass.calculatedRemainingPasses = remaining;
+  pass.usedPassesCount = countActiveDeductions(logs);
+  pass.isActive = isPassOpen(pass, remaining);
+  pass.status = getPassStatus(pass, now);
+  return pass;
+}
+
+/** A bérlethez rendelt befizetések (allokációk) a hátralékhoz, a sztornó jelzésével. */
+function passAllocations(passId: string, payments: readonly PaymentDto[]) {
+  return payments.flatMap((p) =>
+    (p.allocations ?? [])
+      .filter((a) => a.passId === passId)
+      .map((a) => ({ amountHuf: a.amountHuf, isCancelled: p.isCancelled })),
+  );
+}
+
+/**
+ * Bérlet-hátralék (TICKET-14), ugyanazzal a szabállyal, mint az API-n (`computePassDebt`):
+ * a számolt mezők és a keletkezés időpontja (`nextPassDebtSince`) a tárolt befizetésekből.
+ */
+function syncPassDebt(
+  pass: GuestPassDto,
+  payments: readonly PaymentDto[],
+  now = new Date(),
+): GuestPassDto {
+  const debt = computePassDebt(pass, passAllocations(pass.id, payments));
+  pass.priceHuf = debt.priceHuf;
+  pass.paidHuf = debt.paidHuf;
+  pass.debtHuf = debt.debtHuf;
+  pass.debtStatus = debt.status;
+  pass.debtSince = nextPassDebtSince(pass.debtSince, debt, now.toISOString());
+  return pass;
+}
+
+/**
+ * A TICKET-14 előtti bérlet eladáskori ára, mint a migráció backfillje: az első (eladási)
+ * befizetés összege. A minta bérletek eladása nincs részletezve, ezek kifizetettnek számítanak.
+ */
+function legacyPassPriceHuf(
+  pass: GuestPassDto,
+  payments: readonly PaymentDto[],
+): number {
+  const sale = payments
+    .filter((p) => p.guestPassId === pass.id)
+    .sort(
+      (a, b) =>
+        a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id),
+    )[0];
+  return sale ? Math.round(sale.amount) : 0;
+}
+
+/** Levonás visszavonása és jóváírás — pontosan egyszer (az API `reverseDeduction` párja). */
+function reverseDeduction(
+  pass: GuestPassDto,
+  usage: PassUsageLogDto,
+  reason: string,
+  now: Date,
+): number | 'Korlátlan' {
+  if (usage.reversedAt) throw appError('PASS.USAGE_ALREADY_REVERSED');
+  usage.reversedAt = now.toISOString();
+  usage.reversalReason = reason;
+  syncPassState(pass, now);
+  return isOccasionPassType(pass.type)
+    ? (pass.remainingPasses ?? 0)
+    : 'Korlátlan';
+}
+
+/** Sikeres beléptetés sztornója és a látogatás törlése (az API `voidArrival` párja). */
+function voidArrival(
+  state: MockDatabaseState,
+  checkIn: LoggedCheckInDto,
+  reason: string,
+): boolean {
+  if (checkIn.status !== CheckInStatus.SUCCESS) return false;
+  checkIn.status = CheckInStatus.CANCELLED;
+  checkIn.reason = reason;
+  if (checkIn.visitId) {
+    state.visits = state.visits.filter((v) => v.id !== checkIn.visitId);
+  }
+  return true;
+}
+
+/**
+ * A vendég belépései a beléptetési naplóból, a közös `toGuestArrivals`-szal (az API `mapGuest`
+ * párja, TICKET-40): a bérlet és a levonás szolgáltatása a vendég bérleteiből oldódik fel.
+ */
+function syncGuestArrivals(state: MockDatabaseState, guest: GuestDto) {
+  const passes = new Map((guest.passes ?? []).map((p) => [p.id, p]));
+  const usageServiceByCheckIn = new Map<string, string | null>();
+  for (const p of guest.passes ?? []) {
+    for (const u of p.usageLogs ?? []) {
+      if (u.checkInId) usageServiceByCheckIn.set(u.checkInId, u.serviceName ?? null);
+    }
+  }
+  guest.arrivals = toGuestArrivals(
+    state.checkIns
+      .filter((c) => c.guestId === guest.id)
+      .map((c) => {
+        const pass = c.guestPassId ? passes.get(c.guestPassId) : undefined;
+        return {
+          id: c.id,
+          createdAt: c.createdAt,
+          // Az adatbázis alapértéke, ha a napló nem jegyzi (elutasítás).
+          visitType: c.visitType ?? VisitType.CIRCUIT_TRAINING,
+          status: c.status,
+          reason: c.reason ?? null,
+          guestPassId: c.guestPassId ?? null,
+          passName: pass?.passTemplateName ?? null,
+          usageServiceName: usageServiceByCheckIn.get(c.id) ?? null,
+          passServiceName: pass?.serviceName ?? null,
+          staffName: c.staffName ?? null,
+        };
+      }),
+  );
+}
+
+/** Korrekciós napló (az API `logCorrection` párja). */
+function logCorrection(
+  state: MockDatabaseState,
+  entry: Pick<AuditLogDto, 'action' | 'entityType' | 'entityId' | 'details'>,
+  now: Date,
+) {
+  state.auditLogs.unshift({
+    id: `audit-${Date.now()}`,
+    userId: 'staff-default-1',
+    userName: 'Recepciós Munkatárs',
+    createdAt: now.toISOString(),
+    ...entry,
+  });
+}
+
+/**
+ * Tartozás miatti tiltás bemenete (TICKET-15, az API `entryDebtInput` párja): a tagdíjak és a
+ * bérletek hátraléka a vásárlás napjával és a bérlet állapotával.
+ */
+function entryDebtInput(guest: GuestDto, payments: readonly PaymentDto[], now: Date) {
+  return {
+    dues: (guest.memberships ?? []).flatMap((m) => m.dues ?? []),
+    passDebts: (guest.passes ?? []).map((p) => ({
+      purchasedAt: p.createdAt,
+      debtStatus: computePassDebt(p, passAllocations(p.id, payments)).status,
+      passStatus: getPassStatus(p, now),
+    })),
+  };
+}
+
+/** A vendég ismert bérlet-hátraléka összesen (Ft), az elutasítás szövegéhez. */
+function guestPassDebtHuf(guest: GuestDto, payments: readonly PaymentDto[]) {
+  return summarizePassDebts(
+    (guest.passes ?? []).map((p) => ({
+      debt: computePassDebt(p, passAllocations(p.id, payments)),
+    })),
+  ).debtHuf;
+}
+
+/** A kivételes beengedés indoklása (az API `requireOverrideReason` párja): üresen 400. */
+function requireOverrideReason(input: CheckInOverrideRequestDto): string | null {
+  if (!input.forceOverride) return null;
+  const reason = normalizeOverrideReason(input.overrideReason);
+  if (!reason) throw appError('CHECKIN.OVERRIDE_REASON_REQUIRED');
+  return reason;
+}
+
+/** `CHECKIN_OVERRIDE` audit (az API `logCheckInOverride` párja). */
+function logCheckInOverride(
+  state: MockDatabaseState,
+  data: {
+    checkInId: string;
+    guest: GuestDto;
+    debt: EntryDebt;
+    passDebtHuf: number;
+    reason: string;
+  },
+  now: Date,
+) {
+  logCorrection(
+    state,
+    {
+      action: 'CHECKIN_OVERRIDE',
+      entityType: 'LoggedCheckIn',
+      entityId: data.checkInId,
+      details: checkInOverrideAuditDetails({
+        guestId: data.guest.id,
+        guestName: `${data.guest.lastName} ${data.guest.firstName}`,
+        debt: data.debt,
+        passDebtHuf: data.passDebtHuf,
+        reason: data.reason,
+      }),
+    },
+    now,
+  );
 }
 
 // Kisméretű SVG alapú optimalizált WebP/SVG előtte-utána mintaillusztráció
@@ -86,7 +338,17 @@ function createSampleSvgDataUrl(label: string, colorHex: string): string {
 export function createInitialMockDatabase(): MockDatabaseState {
   const now = new Date();
   const todayMmDd = `${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-  const currentPeriod = now.toISOString().slice(0, 7);
+  // Tagsági demóadat: a kezdés napja az esedékesség napja, így a havi pótlás
+  // (getMembershipDueSchedule) nem gyárt hozzájuk korábbi, fiktív tartozást.
+  const seedBilling = (daysAgo: number) => {
+    const day = getStudioDate(addDays(now, -daysAgo));
+    const dueDate = getDueDate(day.year, day.month, day.day).toISOString();
+    return { dueDay: day.day, period: formatPeriod(day.year, day.month), dueDate };
+  };
+  const billing1 = seedBilling(5);
+  const billing2 = seedBilling(3);
+  const billing3 = seedBilling(9);
+  const billing4 = seedBilling(21);
 
   const services: ServiceDto[] = [
     {
@@ -96,6 +358,7 @@ export function createInitialMockDatabase(): MockDatabaseState {
       category: ServiceCategory.CIRCUIT,
       durationMinutes: 45,
       priceHuf: 22000,
+      womenOnly: true,
       isActive: true,
       createdAt: addDays(now, -60),
     },
@@ -106,6 +369,7 @@ export function createInitialMockDatabase(): MockDatabaseState {
       category: ServiceCategory.BODY_SHAPING,
       durationMinutes: 30,
       priceHuf: 9500,
+      womenOnly: false,
       isActive: true,
       createdAt: addDays(now, -60),
     },
@@ -116,6 +380,7 @@ export function createInitialMockDatabase(): MockDatabaseState {
       category: ServiceCategory.BODY_SHAPING,
       durationMinutes: 50,
       priceHuf: 6500,
+      womenOnly: false,
       isActive: true,
       createdAt: addDays(now, -60),
     },
@@ -126,6 +391,7 @@ export function createInitialMockDatabase(): MockDatabaseState {
       category: ServiceCategory.BODY_SHAPING,
       durationMinutes: 40,
       priceHuf: 12000,
+      womenOnly: false,
       isActive: true,
       createdAt: addDays(now, -60),
     },
@@ -136,6 +402,7 @@ export function createInitialMockDatabase(): MockDatabaseState {
       category: ServiceCategory.COSMETIC,
       durationMinutes: 60,
       priceHuf: 16500,
+      womenOnly: false,
       isActive: true,
       createdAt: addDays(now, -60),
     },
@@ -200,9 +467,9 @@ export function createInitialMockDatabase(): MockDatabaseState {
       serviceId: 'srv-reformer',
       serviceName: 'Reformer Pilates',
       name: '1 Alkalmas Napijegy',
-      type: PassType.OCCASION_BASED,
+      type: PassType.DAY_TICKET,
       totalPasses: 1,
-      durationDays: 7,
+      durationDays: 1,
       price: 6500,
       isActive: true,
       createdAt: addDays(now, -30),
@@ -233,6 +500,7 @@ export function createInitialMockDatabase(): MockDatabaseState {
       phone: '+36 30 412 8891',
       birthDate: `1991-${todayMmDd}`, // Mai születésnapos a KPI teszthez!
       nameDay: '07-26',
+      gender: Gender.FEMALE,
       status: GuestStatus.ACTIVE,
       notes: 'Köredzés havi tag + Hypoxi alakformáló kúra (kedd/csütörtök)',
       isActive: true,
@@ -244,9 +512,11 @@ export function createInitialMockDatabase(): MockDatabaseState {
           studioId: DEFAULT_STUDIO_ID,
           guestId: 'guest-1',
           guestName: 'Kovács Anna',
+          serviceId: 'srv-circuit',
+          serviceName: 'Női Köredzés (Havi Tagság)',
           monthlyFeeHuf: 22000,
-          startDate: addDays(now, -60),
-          dueDay: 10,
+          startDate: billing1.dueDate,
+          dueDay: billing1.dueDay,
           status: MembershipStatus.ACTIVE,
           pausedAt: null,
           terminatedAt: null,
@@ -257,8 +527,8 @@ export function createInitialMockDatabase(): MockDatabaseState {
               membershipId: 'mem-1',
               guestId: 'guest-1',
               guestName: 'Kovács Anna',
-              period: currentPeriod,
-              dueDate: addDays(now, -5),
+              period: billing1.period,
+              dueDate: billing1.dueDate,
               amountHuf: 22000,
               paidAmountHuf: 22000,
               remainingHuf: 0,
@@ -289,6 +559,7 @@ export function createInitialMockDatabase(): MockDatabaseState {
           isActive: true,
           isFrozen: false,
           frozenAt: null,
+          status: PassStatus.ACTIVE, // syncPassState számolja
           createdAt: addDays(now, -20),
           usageLogs: [
             {
@@ -362,6 +633,7 @@ export function createInitialMockDatabase(): MockDatabaseState {
           isActive: true,
           isFrozen: false,
           frozenAt: null,
+          status: PassStatus.ACTIVE, // syncPassState számolja
           createdAt: addDays(now, -10),
           usageLogs: [
             {
@@ -399,6 +671,7 @@ export function createInitialMockDatabase(): MockDatabaseState {
           armCm: 27,
           chestCm: 89,
           note: '3. Hypoxi kezelés utáni kontroll (-2.1 kg, -3 cm derék)',
+          recordedById: null,
           recordedByName: 'Recepciós Munkatárs',
         },
         {
@@ -415,6 +688,7 @@ export function createInitialMockDatabase(): MockDatabaseState {
           armCm: 28,
           chestCm: 90,
           note: 'Kezdő állapotfelmérés a kúra indulásakor',
+          recordedById: null,
           recordedByName: 'Recepciós Munkatárs',
         },
       ],
@@ -504,11 +778,13 @@ export function createInitialMockDatabase(): MockDatabaseState {
           recipientEmail: 'anna.kovacs@reform.hu',
           subject: 'RE-FORM Stúdió — Bérletvásárlás visszaigazolás',
           messageType: 'PASS_PURCHASE_CONFIRMATION',
-          status: MessageStatus.DELIVERED,
+          status: MessageStatus.SENT,
           sentAt: addDays(now, -20),
           errorDetails: null,
         },
       ],
+      marketingConsent: true,
+      marketingConsentAt: addDays(now, -60),
     },
     {
       id: 'guest-2',
@@ -520,6 +796,7 @@ export function createInitialMockDatabase(): MockDatabaseState {
       phone: '+36 70 331 5520',
       birthDate: '1988-04-12',
       nameDay: todayMmDd, // Mai névnapos a KPI teszthez!
+      gender: Gender.MALE,
       status: GuestStatus.ACTIVE,
       notes: '1-5 napos tagdíj késés + utolsó 1 alkalmas bérlet teszteléséhez',
       isActive: true,
@@ -531,9 +808,11 @@ export function createInitialMockDatabase(): MockDatabaseState {
           studioId: DEFAULT_STUDIO_ID,
           guestId: 'guest-2',
           guestName: 'Nagy Péter',
+          serviceId: 'srv-circuit',
+          serviceName: 'Női Köredzés (Havi Tagság)',
           monthlyFeeHuf: 22000,
-          startDate: addDays(now, -35),
-          dueDay: 15,
+          startDate: billing2.dueDate,
+          dueDay: billing2.dueDay,
           status: MembershipStatus.ACTIVE,
           pausedAt: null,
           terminatedAt: null,
@@ -544,8 +823,8 @@ export function createInitialMockDatabase(): MockDatabaseState {
               membershipId: 'mem-2',
               guestId: 'guest-2',
               guestName: 'Nagy Péter',
-              period: currentPeriod,
-              dueDate: addDays(now, -3), // 3 napja lejárt -> 1–5 napos késési kategória
+              period: billing2.period,
+              dueDate: billing2.dueDate, // 3 napja lejárt -> 1–5 napos késési kategória
               amountHuf: 22000,
               paidAmountHuf: 0,
               remainingHuf: 22000,
@@ -576,6 +855,7 @@ export function createInitialMockDatabase(): MockDatabaseState {
           isActive: true,
           isFrozen: false,
           frozenAt: null,
+          status: PassStatus.ACTIVE, // syncPassState számolja
           createdAt: addDays(now, -28),
           usageLogs: [
             {
@@ -603,6 +883,8 @@ export function createInitialMockDatabase(): MockDatabaseState {
       documents: [],
       internalNotes: [],
       messageLogs: [],
+      marketingConsent: true,
+      marketingConsentAt: addDays(now, -30),
     },
     {
       id: 'guest-3',
@@ -614,6 +896,7 @@ export function createInitialMockDatabase(): MockDatabaseState {
       phone: '+36 20 981 1140',
       birthDate: '1995-11-08',
       nameDay: '05-24',
+      gender: Gender.FEMALE,
       status: GuestStatus.ACTIVE,
       notes: '6-15 napos részbefizetett tagdíj + 2 maradék alkalmas bérlet',
       isActive: true,
@@ -625,9 +908,11 @@ export function createInitialMockDatabase(): MockDatabaseState {
           studioId: DEFAULT_STUDIO_ID,
           guestId: 'guest-3',
           guestName: 'Szabó Eszter',
+          serviceId: 'srv-circuit',
+          serviceName: 'Női Köredzés (Havi Tagság)',
           monthlyFeeHuf: 20000,
-          startDate: addDays(now, -60),
-          dueDay: 10,
+          startDate: billing3.dueDate,
+          dueDay: billing3.dueDay,
           status: MembershipStatus.ACTIVE,
           pausedAt: null,
           terminatedAt: null,
@@ -638,8 +923,8 @@ export function createInitialMockDatabase(): MockDatabaseState {
               membershipId: 'mem-3',
               guestId: 'guest-3',
               guestName: 'Szabó Eszter',
-              period: currentPeriod,
-              dueDate: addDays(now, -9), // 9 napja esedékes -> 6–15 napos kategória (részbefizetéssel)
+              period: billing3.period,
+              dueDate: billing3.dueDate, // 9 napja esedékes -> 6–15 napos kategória (részbefizetéssel)
               amountHuf: 20000,
               paidAmountHuf: 10000,
               remainingHuf: 10000,
@@ -670,6 +955,7 @@ export function createInitialMockDatabase(): MockDatabaseState {
           isActive: true,
           isFrozen: false,
           frozenAt: null,
+          status: PassStatus.ACTIVE, // syncPassState számolja
           createdAt: addDays(now, -40),
           usageLogs: [],
         },
@@ -679,6 +965,8 @@ export function createInitialMockDatabase(): MockDatabaseState {
       documents: [],
       internalNotes: [],
       messageLogs: [],
+      marketingConsent: true,
+      marketingConsentAt: addDays(now, -30),
     },
     {
       id: 'guest-4',
@@ -690,6 +978,7 @@ export function createInitialMockDatabase(): MockDatabaseState {
       phone: '+36 30 774 2019',
       birthDate: '1984-02-19',
       nameDay: '03-24',
+      gender: Gender.MALE,
       status: GuestStatus.ACTIVE,
       notes: '15 nap feletti tartozás + lejárt bérlet teszteléséhez',
       isActive: true,
@@ -701,9 +990,11 @@ export function createInitialMockDatabase(): MockDatabaseState {
           studioId: DEFAULT_STUDIO_ID,
           guestId: 'guest-4',
           guestName: 'Tóth Gábor',
+          serviceId: 'srv-circuit',
+          serviceName: 'Női Köredzés (Havi Tagság)',
           monthlyFeeHuf: 24000,
-          startDate: addDays(now, -70),
-          dueDay: 1,
+          startDate: billing4.dueDate,
+          dueDay: billing4.dueDay,
           status: MembershipStatus.ACTIVE,
           pausedAt: null,
           terminatedAt: null,
@@ -714,8 +1005,8 @@ export function createInitialMockDatabase(): MockDatabaseState {
               membershipId: 'mem-4',
               guestId: 'guest-4',
               guestName: 'Tóth Gábor',
-              period: currentPeriod,
-              dueDate: addDays(now, -21), // 21 napja lejárt -> 15 nap feletti késés
+              period: billing4.period,
+              dueDate: billing4.dueDate, // 21 napja lejárt -> 15 nap feletti késés
               amountHuf: 24000,
               paidAmountHuf: 0,
               remainingHuf: 24000,
@@ -746,6 +1037,7 @@ export function createInitialMockDatabase(): MockDatabaseState {
           isActive: true,
           isFrozen: false,
           frozenAt: null,
+          status: PassStatus.ACTIVE, // syncPassState számolja
           createdAt: addDays(now, -65),
           usageLogs: [],
         },
@@ -766,6 +1058,7 @@ export function createInitialMockDatabase(): MockDatabaseState {
       phone: '+36 30 611 9082',
       birthDate: '1993-09-14',
       nameDay: '12-10',
+      gender: Gender.FEMALE,
       status: GuestStatus.ACTIVE,
       notes: 'Kimerült bérlet (0 alkalom maradt)',
       isActive: true,
@@ -791,6 +1084,7 @@ export function createInitialMockDatabase(): MockDatabaseState {
           isActive: false,
           isFrozen: false,
           frozenAt: null,
+          status: PassStatus.ACTIVE, // syncPassState számolja
           createdAt: addDays(now, -20),
           usageLogs: [],
         },
@@ -811,6 +1105,7 @@ export function createInitialMockDatabase(): MockDatabaseState {
       phone: '+36 20 449 3210',
       birthDate: '1990-06-05',
       nameDay: '02-06',
+      gender: Gender.FEMALE,
       status: GuestStatus.PAUSED,
       notes: 'Síbaleset miatt szüneteltetett tagság és fagyasztott bérlet',
       isActive: true,
@@ -822,14 +1117,32 @@ export function createInitialMockDatabase(): MockDatabaseState {
           studioId: DEFAULT_STUDIO_ID,
           guestId: 'guest-6',
           guestName: 'Horváth Dóra',
+          serviceId: 'srv-circuit',
+          serviceName: 'Női Köredzés (Havi Tagság)',
           monthlyFeeHuf: 22000,
-          startDate: addDays(now, -40),
-          dueDay: 10,
+          startDate: billing1.dueDate,
+          dueDay: billing1.dueDay,
           status: MembershipStatus.PAUSED,
           pausedAt: addDays(now, -4),
           terminatedAt: null,
           createdAt: addDays(now, -40),
-          dues: [],
+          dues: [
+            {
+              id: 'due-6',
+              membershipId: 'mem-6',
+              guestId: 'guest-6',
+              guestName: 'Horváth Dóra',
+              period: billing1.period,
+              dueDate: billing1.dueDate,
+              amountHuf: 22000,
+              paidAmountHuf: 22000,
+              remainingHuf: 0,
+              status: MembershipDueStatus.PAID,
+              overdueDays: 0,
+              overdueBucket: OverdueBucket.NONE,
+              createdAt: billing1.dueDate,
+            },
+          ],
         },
       ],
       passes: [
@@ -851,6 +1164,7 @@ export function createInitialMockDatabase(): MockDatabaseState {
           isActive: true,
           isFrozen: true,
           frozenAt: addDays(now, -4),
+          status: PassStatus.ACTIVE, // syncPassState számolja
           createdAt: addDays(now, -18),
           usageLogs: [
             {
@@ -921,20 +1235,20 @@ export function createInitialMockDatabase(): MockDatabaseState {
       guestPassId: null,
       passName: null,
       membershipDueId: 'due-3',
-      membershipPeriod: currentPeriod,
+      membershipPeriod: billing3.period,
       recordedByUserId: 'staff-default-1',
       recordedByName: 'Recepciós Munkatárs',
       amount: 10000,
       paymentMethod: PaymentMethod.CASH,
       isCancelled: false,
-      note: `Havi tagdíj részbefizetés (${currentPeriod})`,
+      note: `Havi tagdíj részbefizetés (${billing3.period})`,
       createdAt: new Date(now.getTime() - 90 * 60 * 1000).toISOString(),
       allocations: [
         {
           id: 'alloc-2',
           paymentId: 'pay-2',
           membershipDueId: 'due-3',
-          membershipPeriod: currentPeriod,
+          membershipPeriod: billing3.period,
           passId: null,
           amountHuf: 10000,
         },
@@ -945,6 +1259,40 @@ export function createInitialMockDatabase(): MockDatabaseState {
   // Vendégekhez is bekötjük a fizetéseiket
   for (const g of guests) {
     g.payments = payments.filter((p) => p.guestId === g.id);
+  }
+
+  // A minta bérletek korábbi (itt nem részletezett) levonásai is a naplóba kerülnek,
+  // mert a hátralévő alkalom a naplóból számolódik.
+  for (const g of guests) {
+    for (const p of g.passes ?? []) {
+      const logs = p.usageLogs ?? [];
+      const missing = (p.usedPassesCount ?? 0) - countActiveDeductions(logs);
+      const start = new Date(p.startDate).getTime();
+      const span = now.getTime() - start;
+      for (let i = 0; i < missing; i++) {
+        logs.push({
+          id: `ulog-${p.id}-seed-${i + 1}`,
+          guestPassId: p.id,
+          guestId: g.id,
+          guestName: `${g.lastName} ${g.firstName}`,
+          serviceId: p.serviceId ?? null,
+          serviceName: p.serviceName ?? null,
+          passName: p.passTemplateName ?? 'Bérlet',
+          employeeId: 'staff-default-1',
+          employeeName: 'Recepciós Munkatárs',
+          delta: -1,
+          usedAt: new Date(start + (span * (i + 1)) / (missing + 2)).toISOString(),
+          reversedAt: null,
+          reversalReason: null,
+          note: `Kezelés: ${p.serviceName ?? p.passTemplateName ?? 'korábbi alkalom'}`,
+        });
+      }
+      logs.sort((a, b) => new Date(b.usedAt).getTime() - new Date(a.usedAt).getTime());
+      p.usageLogs = logs;
+      syncPassState(p, now);
+      p.priceHuf ??= legacyPassPriceHuf(p, payments);
+      syncPassDebt(p, payments, now);
+    }
   }
 
   const checkIns: LoggedCheckInDto[] = [
@@ -962,6 +1310,7 @@ export function createInitialMockDatabase(): MockDatabaseState {
       staffName: 'Recepciós Munkatárs',
       status: CheckInStatus.SUCCESS,
       reason: null,
+      visitId: 'vis-1',
       createdAt: new Date(now.getTime() - 45 * 60 * 1000).toISOString(),
     },
   ];
@@ -1022,6 +1371,7 @@ function normalizeDisplayDevice(d: Partial<DisplayDeviceDto> & { id: string; nam
   return {
     id: d.id,
     name: d.name,
+    kind: d.kind ?? 'MONITOR',
     status,
     pairingCode,
     pairingExpiresAt,
@@ -1035,6 +1385,57 @@ function normalizeDisplayDevice(d: Partial<DisplayDeviceDto> & { id: string; nam
 }
 
 class MockStudioEngine {
+  /** Változás-értesítés (TICKET-3): a feliratkozók és a változásszámláló (`useSyncExternalStore` pillanatképe). */
+  private listeners = new Set<() => void>();
+  private version = 0;
+  private notifyScheduled = false;
+
+  /**
+   * A stúdió nyitvatartása a napijegy lejáratához (TICKET-7): a foglalási mock (`mock-booking`)
+   * adja a Beállítások fül nyitvatartását és a munkaszüneti felülírásokat; anélkül az alapértelmezés.
+   */
+  private studioHours: () => StudioHours = () => [{ openingHours: DEFAULT_OPENING_HOURS }, []];
+
+  setStudioHoursSource(source: () => StudioHours): void {
+    this.studioHours = source;
+  }
+
+  private readonly handleStorage = (event: StorageEvent) => {
+    // Más böngészőfül írta át a demó adatbázist (vagy törölte a teljes localStorage-et).
+    if (event.key === STORAGE_KEY || event.key === null) this.emitChange();
+  };
+
+  /** Feliratkozás a demó adatbázis változására (ez a fül és a többi fül); a visszatérési érték leiratkozik. */
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    if (this.listeners.size === 1 && typeof window !== 'undefined') {
+      window.addEventListener('storage', this.handleStorage);
+    }
+    return () => {
+      this.listeners.delete(listener);
+      if (this.listeners.size === 0 && typeof window !== 'undefined') {
+        window.removeEventListener('storage', this.handleStorage);
+      }
+    };
+  }
+
+  /** Minden változáskor nő; `useSyncExternalStore` pillanatképnek. */
+  getVersion(): number {
+    return this.version;
+  }
+
+  // Mikrotaszkban értesít: render közbeni olvasás (pl. tagdíj-pótlás mentése) ne frissítsen renderelés közben,
+  // és az egy művelet alatti több mentés egy értesítés legyen.
+  private emitChange() {
+    if (this.notifyScheduled) return;
+    this.notifyScheduled = true;
+    queueMicrotask(() => {
+      this.notifyScheduled = false;
+      this.version += 1;
+      for (const listener of [...this.listeners]) listener();
+    });
+  }
+
   private load(): MockDatabaseState {
     if (typeof window === 'undefined') return createInitialMockDatabase();
     try {
@@ -1049,6 +1450,40 @@ class MockStudioEngine {
       parsed.devices = (parsed.devices ?? [])
         .filter((d) => !(d.id === 'dev-1' && d.name === 'Recepciós Pult Másodlagos Monitor'))
         .map((d) => normalizeDisplayDevice(d));
+      // TICKET-42 előtti tárolt állapot: ugyanaz a pótlás, mint a migrációban (a nem a keresztnévből,
+      // a köredzés csak nőknek, a tagság a stúdió köredzés szolgáltatásához kötve).
+      for (const srv of parsed.services) {
+        srv.womenOnly ??=
+          srv.category === ServiceCategory.CIRCUIT &&
+          srv.name
+            .toLocaleLowerCase('hu-HU')
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .includes('koredzes');
+      }
+      const circuitService = pickCircuitMembershipService(parsed.services);
+      for (const g of parsed.guests) {
+        g.gender ??= inferGenderFromFirstName(g.firstName);
+        for (const m of g.memberships ?? []) {
+          if (m.serviceId === undefined) {
+            m.serviceId = circuitService?.id ?? null;
+            m.serviceName = circuitService?.name ?? null;
+          }
+        }
+      }
+      // A bérletállapot időfüggő (lejárat, kezdés), ezért olvasáskor is frissül.
+      // A TICKET-14 előtti tárolt bérlet az eladási befizetésből kap árat (mint a migrációban).
+      const now = new Date();
+      for (const g of parsed.guests) {
+        for (const p of g.passes ?? []) {
+          syncPassState(p, now);
+          if (p.priceHuf === undefined) {
+            p.priceHuf = legacyPassPriceHuf(p, parsed.payments);
+          }
+          syncPassDebt(p, parsed.payments, now);
+        }
+        syncGuestArrivals(parsed, g);
+      }
       return parsed;
     } catch {
       return createInitialMockDatabase();
@@ -1058,7 +1493,12 @@ class MockStudioEngine {
   private save(state: MockDatabaseState) {
     if (typeof window === 'undefined') return;
     // Szinkronban tartjuk a vendégek treatmentHistory és payments tömbjeit
+    const now = new Date();
     for (const g of state.guests) {
+      for (const p of g.passes ?? []) {
+        syncPassState(p, now);
+        syncPassDebt(p, state.payments, now);
+      }
       g.treatmentHistory = (g.passes ?? [])
         .flatMap((p) =>
           (p.usageLogs ?? []).map((u) => ({
@@ -1074,8 +1514,13 @@ class MockStudioEngine {
           (a, b) => new Date(b.usedAt).getTime() - new Date(a.usedAt).getTime(),
         );
       g.payments = state.payments.filter((p) => p.guestId === g.id);
+      syncGuestArrivals(state, g);
     }
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    const raw = JSON.stringify(state);
+    // Csak tényleges változásnál értesít, így a render közbeni olvasás nem okoz végtelen frissítést.
+    if (localStorage.getItem(STORAGE_KEY) === raw) return;
+    localStorage.setItem(STORAGE_KEY, raw);
+    this.emitChange();
   }
 
   getMonitorGreetingSeconds(): number {
@@ -1113,6 +1558,7 @@ class MockStudioEngine {
     category: ServiceCategory;
     durationMinutes: number;
     priceHuf: number;
+    womenOnly?: boolean;
   }): ServiceDto {
     const state = this.load();
     const created: ServiceDto = {
@@ -1122,6 +1568,7 @@ class MockStudioEngine {
       category: input.category,
       durationMinutes: input.durationMinutes,
       priceHuf: input.priceHuf,
+      womenOnly: input.womenOnly ?? false,
       isActive: true,
       createdAt: new Date().toISOString(),
     };
@@ -1148,6 +1595,7 @@ class MockStudioEngine {
     const state = this.load();
     const guest = state.guests.find((g) => g.id === id);
     if (!guest) throw appError('GUEST.NOT_FOUND');
+    if (this.syncMembershipDues(guest, new Date())) this.save(state);
     return guest;
   }
 
@@ -1164,8 +1612,10 @@ class MockStudioEngine {
     phone?: string;
     birthDate?: string | null;
     nameDay?: string | null;
+    gender: Gender;
     status?: GuestStatus;
     notes?: string;
+    marketingConsent?: boolean;
   }): GuestDto {
     const state = this.load();
     const barcode =
@@ -1191,6 +1641,7 @@ class MockStudioEngine {
       phone: input.phone?.trim() || null,
       birthDate: input.birthDate || null,
       nameDay: input.nameDay?.trim() || null,
+      gender: input.gender,
       status: input.status ?? GuestStatus.ACTIVE,
       notes: input.notes?.trim() || null,
       isActive: true,
@@ -1205,6 +1656,9 @@ class MockStudioEngine {
       documents: [],
       internalNotes: [],
       messageLogs: [],
+      marketingConsent: Boolean(input.marketingConsent),
+      marketingConsentAt: input.marketingConsent ? now : null,
+      unsubscribedAt: null,
     };
 
     state.guests.unshift(newGuest);
@@ -1222,8 +1676,10 @@ class MockStudioEngine {
       phone: string;
       birthDate: string | null;
       nameDay: string | null;
+      gender: Gender;
       status: GuestStatus;
       notes: string;
+      marketingConsent: boolean;
     }>,
   ): GuestDto {
     const state = this.load();
@@ -1257,11 +1713,19 @@ class MockStudioEngine {
         input.nameDay !== undefined
           ? input.nameDay?.trim() || null
           : current.nameDay,
+      gender: input.gender ?? current.gender,
       status: input.status ?? current.status,
       notes:
         input.notes !== undefined ? input.notes.trim() || null : current.notes,
       updatedAt: new Date().toISOString(),
     };
+    // Hozzájárulás (TICKET-55): változáskor új időpont; az újbóli megadás a leiratkozást is törli.
+    const consent = input.marketingConsent;
+    if (consent !== undefined && consent !== Boolean(current.marketingConsent)) {
+      updated.marketingConsent = consent;
+      updated.marketingConsentAt = updated.updatedAt;
+      if (consent) updated.unsubscribedAt = null;
+    }
 
     state.guests[idx] = updated;
     this.save(state);
@@ -1270,9 +1734,15 @@ class MockStudioEngine {
 
   getTemplates(includeInactive = false): PassTemplateDto[] {
     const state = this.load();
-    return includeInactive
-      ? state.templates
-      : state.templates.filter((t) => t.isActive);
+    // A csak nőknek szóló jelzés a sablon szolgáltatásáé, mint az API-n.
+    return (
+      includeInactive
+        ? state.templates
+        : state.templates.filter((t) => t.isActive)
+    ).map((t) => ({
+      ...t,
+      womenOnly: !!state.services.find((s) => s.id === t.serviceId)?.womenOnly,
+    }));
   }
 
   createTemplate(input: {
@@ -1285,6 +1755,8 @@ class MockStudioEngine {
   }): PassTemplateDto {
     const state = this.load();
     const service = state.services.find((s) => s.id === input.serviceId);
+    // Napijegy: mindig egy alkalom, az érvényességet eladáskor a zárás adja (mint az API-n, TICKET-7).
+    const isDayTicket = input.type === PassType.DAY_TICKET;
     const tpl: PassTemplateDto = {
       id: `tpl-${Date.now()}`,
       studioId: DEFAULT_STUDIO_ID,
@@ -1292,11 +1764,12 @@ class MockStudioEngine {
       serviceName: service?.name ?? null,
       name: input.name.trim(),
       type: input.type,
-      totalPasses:
-        input.type === PassType.OCCASION_BASED
+      totalPasses: isDayTicket
+        ? DAY_TICKET_TOTAL_PASSES
+        : input.type === PassType.OCCASION_BASED
           ? (input.totalPasses ?? 1)
           : null,
-      durationDays: input.durationDays,
+      durationDays: isDayTicket ? DAY_TICKET_DURATION_DAYS : input.durationDays,
       price: input.price,
       isActive: true,
       createdAt: new Date().toISOString(),
@@ -1318,9 +1791,15 @@ class MockStudioEngine {
     const state = this.load();
     const idx = state.templates.findIndex((t) => t.id === id);
     if (idx === -1) throw appError('PASS.TEMPLATE_NOT_FOUND');
+    const { durationDays, ...rest } = input;
     state.templates[idx] = {
       ...state.templates[idx],
-      ...input,
+      ...rest,
+      // Napijegynél az érvényesség nem napokban mérődik (az API-val azonosan).
+      ...(durationDays !== undefined &&
+      state.templates[idx].type !== PassType.DAY_TICKET
+        ? { durationDays }
+        : {}),
     };
     this.save(state);
     return state.templates[idx];
@@ -1331,6 +1810,8 @@ class MockStudioEngine {
     passTemplateId: string;
     paymentMethod: PaymentMethod;
     customAmount?: number;
+    /** Részletfizetés (TICKET-14): most fizetett összeg; hiányában a teljes ár. */
+    paidAmount?: number;
     note?: string;
   }) {
     const state = this.load();
@@ -1347,13 +1828,32 @@ class MockStudioEngine {
         message: 'A kiválasztott bérletsablon nem található.',
       });
     }
+    // Csak nőknek szóló bérlet férfi vendégnek nem adható el (TICKET-42, mint az API-n).
+    const templateService = state.services.find(
+      (s) => s.id === template.serviceId,
+    );
+    if (womenOnlyAccess(guest.gender, templateService?.womenOnly) === 'DENIED') {
+      throw appError('PASS.WOMEN_ONLY');
+    }
 
     const now = new Date();
-    const exp = new Date(
-      now.getTime() + template.durationDays * 24 * 60 * 60 * 1000,
-    );
+    // Napijegy: a vásárlás napján zárásig érvényes, a foglalási nyitvatartásból (TICKET-7).
+    const validUntil =
+      template.type === PassType.DAY_TICKET
+        ? dayTicketValidUntil(now, ...this.studioHours())
+        : null;
+    const exp =
+      validUntil ??
+      new Date(now.getTime() + template.durationDays * 24 * 60 * 60 * 1000);
     const amount =
       input.customAmount !== undefined ? input.customAmount : template.price;
+    const priceHuf = Math.round(amount);
+    // Részletfizetés (TICKET-14): a maradék a bérlet hátraléka (mint az API-n).
+    const paidAmount = input.paidAmount ?? amount;
+    if (Math.round(paidAmount) > priceHuf) {
+      throw appError('PASS.PAID_EXCEEDS_PRICE');
+    }
+    const isInstallment = Math.round(paidAmount) < priceHuf;
     const passId = `pass-${Date.now()}`;
 
     const newPass: GuestPassDto = {
@@ -1371,9 +1871,12 @@ class MockStudioEngine {
       usedPassesCount: 0,
       startDate: now.toISOString(),
       expirationDate: exp.toISOString(),
+      validUntil: validUntil?.toISOString() ?? null,
       isActive: true,
       isFrozen: false,
       frozenAt: null,
+      status: PassStatus.ACTIVE, // syncPassState számolja
+      priceHuf, // a hátralék többi mezőjét a syncPassDebt számolja
       createdAt: now.toISOString(),
       usageLogs: [
         {
@@ -1405,10 +1908,12 @@ class MockStudioEngine {
       passName: template.name,
       recordedByUserId: 'staff-default-1',
       recordedByName: 'Recepciós Munkatárs',
-      amount,
+      amount: paidAmount,
       paymentMethod: input.paymentMethod,
       isCancelled: false,
-      note: input.note?.trim() || `${template.name} értékesítés`,
+      note:
+        input.note?.trim() ||
+        `${template.name} értékesítés${isInstallment ? ' [Részletfizetés]' : ''}`,
       createdAt: now.toISOString(),
       allocations: [
         {
@@ -1417,7 +1922,7 @@ class MockStudioEngine {
           membershipDueId: null,
           passId: newPass.id,
           passName: template.name,
-          amountHuf: amount,
+          amountHuf: Math.round(paidAmount),
         },
       ],
     };
@@ -1428,7 +1933,7 @@ class MockStudioEngine {
     return {
       pass: newPass,
       paymentId: payment.id,
-      amount,
+      amount: paidAmount,
     };
   }
 
@@ -1436,6 +1941,7 @@ class MockStudioEngine {
    * 2.4 Alkalmas kezelés: Recepciós kézzel kiválasztja a kezelést és a megfelelő aktív bérletet.
    */
   deductPassUsage(input: DeductPassUsageRequestDto): CheckInResultPayload {
+    const overrideReason = requireOverrideReason(input);
     const state = this.load();
     const now = new Date();
     const guest = state.guests.find((g) => g.id === input.guestId);
@@ -1449,61 +1955,46 @@ class MockStudioEngine {
     }
 
     const service = state.services.find((s) => s.id === input.serviceId);
-    const serviceName =
-      service?.name ?? pass.serviceName ?? pass.passTemplateName ?? 'Kezelés';
-
-    if (pass.isFrozen) {
-      throw appError('PASS.FROZEN', {
-        message: 'Ez a bérlet jelenleg fagyasztva van, nem vonható le belőle alkalom.',
+    if (!service) {
+      throw appError('COMMON.NOT_FOUND', {
+        message: 'A kiválasztott kezelés nem található.',
       });
     }
+    const serviceName = service.name;
 
-    if (!pass.isActive || new Date(pass.expirationDate) < now) {
-      throw appError('PASS.EXPIRED');
+    // Szolgáltatáshoz kötött bérletről csak az adott kezelés vonható le (mint az API-n).
+    if (!passCoversService(pass.serviceId, service.id)) {
+      throw appError('PASS.SERVICE_MISMATCH');
     }
 
-    let newRemaining: number | 'Korlátlan' = 'Korlátlan';
-    if (pass.type === PassType.OCCASION_BASED) {
-      const currentRem = pass.remainingPasses ?? 0;
-      if (currentRem <= 0) {
-        throw appError('PASS.NO_REMAINING');
-      }
-      const nextRem = currentRem - 1;
-      pass.remainingPasses = nextRem;
-      pass.calculatedRemainingPasses = nextRem;
-      pass.usedPassesCount = (pass.usedPassesCount ?? 0) + 1;
-      if (nextRem <= 0) {
-        pass.isActive = false;
-      }
-      newRemaining = nextRem;
+    // Csak nőknek szóló kezelés vagy bérlet: férfi vendég nem léptethető be vele (TICKET-42).
+    const womenOnly = womenOnlyAccess(
+      guest.gender,
+      service.womenOnly ||
+        !!state.services.find((s) => s.id === pass.serviceId)?.womenOnly,
+    );
+    if (womenOnly === 'DENIED') throw appError('CHECKIN.WOMEN_ONLY');
+
+    const deductionError = passDeductionError(syncPassState(pass, now).status);
+    if (deductionError) throw appError(deductionError);
+
+    // Tartozás a türelmi időn túl (TICKET-15, mint az API-n): csak kivételes beengedéssel.
+    const debt = evaluateEntryDebt(entryDebtInput(guest, state.payments, now), now);
+    const passDebtHuf = guestPassDebtHuf(guest, state.payments);
+    if (debt.blocked && !overrideReason) {
+      throw appError('CHECKIN.DEBT_BLOCKED', {
+        message: debtDeniedMessage(debt, passDebtHuf),
+      });
     }
+    const overridden = debt.blocked && !!overrideReason;
 
-    const usageId = `ulog-${Date.now()}`;
-    const newUsage: PassUsageLogDto = {
-      id: usageId,
-      guestPassId: pass.id,
-      guestId: guest.id,
-      guestName: `${guest.lastName} ${guest.firstName}`,
-      serviceId: service?.id ?? pass.serviceId ?? null,
-      serviceName,
-      passName: pass.passTemplateName ?? 'Bérlet',
-      employeeId: 'staff-default-1',
-      employeeName: 'Recepciós Munkatárs',
-      delta: -1,
-      remainingAfter: typeof newRemaining === 'number' ? newRemaining : null,
-      usedAt: now.toISOString(),
-      reversedAt: null,
-      reversalReason: null,
-      note: input.note?.trim() || `Kezelés: ${serviceName}`,
-    };
-
-    pass.usageLogs = [newUsage, ...(pass.usageLogs ?? [])];
-
+    const guestName = `${guest.lastName} ${guest.firstName}`;
+    const visitId = `vis-${Date.now()}`;
     const checkInLog: LoggedCheckInDto = {
       id: `chk-${Date.now()}`,
       studioId: DEFAULT_STUDIO_ID,
       guestId: guest.id,
-      guestName: `${guest.lastName} ${guest.firstName}`,
+      guestName,
       guestBarcode: guest.barcode,
       guestPassId: pass.id,
       passName: `${serviceName} (${pass.passTemplateName})`,
@@ -1512,16 +2003,54 @@ class MockStudioEngine {
       userId: 'staff-default-1',
       staffName: 'Recepciós Munkatárs',
       status: CheckInStatus.SUCCESS,
-      reason: `Kezelés: ${serviceName}`,
+      reason: overridden
+        ? `Kezelés: ${serviceName} (kivételes beengedés: ${overrideReason})`
+        : `Kezelés: ${serviceName}`,
+      visitId,
       createdAt: now.toISOString(),
     };
+    if (overridden && overrideReason) {
+      logCheckInOverride(
+        state,
+        { checkInId: checkInLog.id, guest, debt, passDebtHuf, reason: overrideReason },
+        now,
+      );
+    }
+
+    const usageId = `ulog-${Date.now()}`;
+    pass.usageLogs = [
+      {
+        id: usageId,
+        guestPassId: pass.id,
+        guestId: guest.id,
+        guestName,
+        serviceId: service.id,
+        serviceName,
+        passName: pass.passTemplateName ?? 'Bérlet',
+        employeeId: 'staff-default-1',
+        employeeName: 'Recepciós Munkatárs',
+        delta: -1,
+        usedAt: now.toISOString(),
+        reversedAt: null,
+        reversalReason: null,
+        checkInId: checkInLog.id,
+        note: input.note?.trim() || `Kezelés: ${serviceName}`,
+      },
+      ...(pass.usageLogs ?? []),
+    ];
+    syncPassState(pass, now);
+    const newRemaining: number | 'Korlátlan' =
+      isOccasionPassType(pass.type)
+        ? (pass.remainingPasses ?? 0)
+        : 'Korlátlan';
+    pass.usageLogs[0].remainingAfter = pass.remainingPasses;
 
     state.checkIns.unshift(checkInLog);
     state.visits.unshift({
-      id: `vis-${Date.now()}`,
+      id: visitId,
       studioId: DEFAULT_STUDIO_ID,
       guestId: guest.id,
-      guestName: `${guest.lastName} ${guest.firstName}`,
+      guestName,
       guestBarcode: guest.barcode,
       checkedInAt: now.toISOString(),
       visitType: VisitType.TREATMENT,
@@ -1540,6 +2069,8 @@ class MockStudioEngine {
     this.save(state);
 
     const warnings: CheckInWarningCode[] = [];
+    if (womenOnly === 'GENDER_MISSING') warnings.push('GENDER_MISSING');
+    // A napijegy egyetlen alkalmának felhasználása és aznapi lejárata várt (mint az API-n).
     if (pass.type === PassType.OCCASION_BASED && typeof newRemaining === 'number') {
       if (newRemaining === 0) {
         warnings.push('DEPLETED_PASS');
@@ -1554,7 +2085,7 @@ class MockStudioEngine {
       (new Date(pass.expirationDate).getTime() - now.getTime()) /
         (24 * 60 * 60 * 1000),
     );
-    if (daysLeft <= EXPIRING_SOON_THRESHOLD_DAYS) {
+    if (pass.type !== PassType.DAY_TICKET && daysLeft <= EXPIRING_SOON_THRESHOLD_DAYS) {
       warnings.push('EXPIRING_SOON');
     }
 
@@ -1567,13 +2098,17 @@ class MockStudioEngine {
       barcode: guest.barcode,
       guestName: `${guest.lastName} ${guest.firstName}`,
       serviceName,
+      // A monitor a kezelés kategóriájához illő szöveggel köszön (TICKET-43, mint az API-n).
+      ...greetingFields(service),
       passName: pass.passTemplateName,
       passType: pass.type,
       remainingPasses: newRemaining,
       totalPasses: pass.totalPasses,
       expirationDate: pass.expirationDate,
       warnings,
+      overridden: overridden || undefined,
       suggestedRenewalTemplateId: pass.passTemplateId,
+      isBirthday: isBirthdayToday(guest.birthDate, now),
       timestamp: now.toISOString(),
     };
 
@@ -1581,6 +2116,10 @@ class MockStudioEngine {
     return payload;
   }
 
+  /**
+   * Téves levonás visszavonása: csak `delta < 0`, egyszer. A kapcsolt beléptetés is sztornózódik
+   * és a látogatás törlődik, így a beléptetés-sztornó már nem ír jóvá még egyszer.
+   */
   reversePassUsage(
     usageId: string,
     reversalReason: string,
@@ -1591,54 +2130,46 @@ class MockStudioEngine {
     for (const guest of state.guests) {
       for (const pass of guest.passes ?? []) {
         const usage = (pass.usageLogs ?? []).find((u) => u.id === usageId);
-        if (usage) {
-          if (usage.reversedAt) {
-            throw appError('PASS.USAGE_ALREADY_REVERSED', {
-              message: 'Ez a levonás már vissza lett vonva.',
-            });
-          }
-          usage.reversedAt = now.toISOString();
-          usage.reversalReason = reversalReason.trim();
+        if (!usage) continue;
+        if (usage.reversedAt) throw appError('PASS.USAGE_ALREADY_REVERSED');
+        if (usage.delta >= 0) throw appError('PASS.USAGE_NOT_REVERSIBLE');
 
-          let restoredRemaining: number | 'Korlátlan' = 'Korlátlan';
-          if (pass.type === PassType.OCCASION_BASED) {
-            pass.remainingPasses = (pass.remainingPasses ?? 0) + 1;
-            pass.calculatedRemainingPasses = pass.remainingPasses;
-            pass.usedPassesCount = Math.max(0, (pass.usedPassesCount ?? 1) - 1);
-            if (new Date(pass.expirationDate) >= now) {
-              pass.isActive = true;
-            }
-            restoredRemaining = pass.remainingPasses;
-          }
+        const reason = reversalReason.trim();
+        const restoredRemaining = reverseDeduction(pass, usage, reason, now);
+        const checkIn = usage.checkInId
+          ? state.checkIns.find((c) => c.id === usage.checkInId)
+          : undefined;
+        const checkInVoided = checkIn
+          ? voidArrival(state, checkIn, `Levonás visszavonva: ${reason}`)
+          : false;
 
-          state.auditLogs.unshift({
-            id: `audit-${Date.now()}`,
-            userId: 'staff-default-1',
-            userName: 'Recepciós Munkatárs',
+        const guestName = `${guest.lastName} ${guest.firstName}`;
+        logCorrection(
+          state,
+          {
             action: 'PASS_USAGE_REVERSED',
             entityType: 'PassUsageLog',
             entityId: usage.id,
-            createdAt: now.toISOString(),
-            details: `Alkalomlevonás visszavonva (${guest.lastName} ${guest.firstName} - ${usage.serviceName ?? pass.passTemplateName}): ${reversalReason.trim()}`,
-          });
+            details: `Alkalomlevonás visszavonva (${guestName})${checkInVoided ? ', a beléptetés sztornózva' : ''}: ${reason}`,
+          },
+          now,
+        );
+        this.save(state);
 
-          this.save(state);
+        const revokedPayload: CheckInRevokedPayload = {
+          checkInId: usage.checkInId ?? usage.id,
+          guestId: guest.id,
+          guestName,
+          serviceName: usage.serviceName ?? pass.passTemplateName,
+          restoredRemainingPasses: restoredRemaining,
+          timestamp: now.toISOString(),
+        };
 
-          const revokedPayload: CheckInRevokedPayload = {
-            checkInId: usage.id,
-            guestId: guest.id,
-            guestName: `${guest.lastName} ${guest.firstName}`,
-            serviceName: usage.serviceName ?? pass.passTemplateName,
-            restoredRemainingPasses: restoredRemaining,
-            timestamp: now.toISOString(),
-          };
-
-          broadcastToLocalMonitors({
-            type: 'CHECKIN_REVOKED',
-            payload: revokedPayload,
-          });
-          return revokedPayload;
-        }
+        broadcastToLocalMonitors({
+          type: 'CHECKIN_REVOKED',
+          payload: revokedPayload,
+        });
+        return revokedPayload;
       }
     }
 
@@ -1650,6 +2181,7 @@ class MockStudioEngine {
     for (const guest of state.guests) {
       const pass = (guest.passes ?? []).find((p) => p.id === passId);
       if (pass) {
+        if (pass.type === PassType.DAY_TICKET) throw appError('PASS.DAY_TICKET_FIXED');
         const base =
           new Date(pass.expirationDate).getTime() > Date.now()
             ? new Date(pass.expirationDate)
@@ -1657,9 +2189,6 @@ class MockStudioEngine {
         pass.expirationDate = new Date(
           base.getTime() + additionalDays * 24 * 60 * 60 * 1000,
         ).toISOString();
-        if (pass.type === PassType.TIME_BASED || (pass.remainingPasses ?? 0) > 0) {
-          pass.isActive = true;
-        }
         pass.usageLogs = [
           {
             id: `ulog-${Date.now()}`,
@@ -1686,6 +2215,11 @@ class MockStudioEngine {
       const pass = (guest.passes ?? []).find((p) => p.id === passId);
       if (pass) {
         if (!pass.isFrozen) {
+          if (pass.type === PassType.DAY_TICKET) throw appError('PASS.DAY_TICKET_FIXED');
+          // Csak érvényes bérlet fagyasztható (az API-val azonos szabály); a feloldás mindig mehet.
+          if (!isPassFreezable(syncPassState(pass, now).status)) {
+            throw appError('PASS.NOT_FREEZABLE');
+          }
           pass.isFrozen = true;
           pass.frozenAt = now.toISOString();
           pass.usageLogs = [
@@ -1694,6 +2228,8 @@ class MockStudioEngine {
               guestPassId: pass.id,
               guestId: guest.id,
               guestName: `${guest.lastName} ${guest.firstName}`,
+              employeeId: 'staff-default-1',
+              employeeName: 'Recepciós Munkatárs',
               delta: 0,
               usedAt: now.toISOString(),
               note: `Bérlet fagyasztva${note ? `: ${note}` : ''}`,
@@ -1701,13 +2237,7 @@ class MockStudioEngine {
             ...(pass.usageLogs ?? []),
           ];
         } else {
-          const frozenSince = pass.frozenAt ? new Date(pass.frozenAt) : now;
-          const frozenDays = Math.max(
-            1,
-            Math.ceil(
-              (now.getTime() - frozenSince.getTime()) / (24 * 60 * 60 * 1000),
-            ),
-          );
+          const frozenDays = frozenDaysBetween(pass.frozenAt ?? now, now);
           pass.isFrozen = false;
           pass.frozenAt = null;
           pass.expirationDate = new Date(
@@ -1720,6 +2250,8 @@ class MockStudioEngine {
               guestPassId: pass.id,
               guestId: guest.id,
               guestName: `${guest.lastName} ${guest.firstName}`,
+              employeeId: 'staff-default-1',
+              employeeName: 'Recepciós Munkatárs',
               delta: 0,
               usedAt: now.toISOString(),
               note: `Fagyasztás feloldva (+${frozenDays} nap jóváírva a lejáratra)`,
@@ -1727,6 +2259,7 @@ class MockStudioEngine {
             ...(pass.usageLogs ?? []),
           ];
         }
+        syncPassState(pass, now);
         this.save(state);
         return pass;
       }
@@ -1735,14 +2268,19 @@ class MockStudioEngine {
   }
 
   /**
-   * 2.3 Köredzéses érkezés vagy vonalkódos beléptetés (10 mp dupla leolvasás védelemmel)
+   * 2.3 Vonalkódos beléptetés (10 mp dupla leolvasás védelemmel), az API `processBarcodeCheckIn`
+   * párja: a döntés a közös `resolveCheckInAccess` (jogosultság + tartozás, TICKET-15), a beolvasás
+   * soha nem von le alkalmat. Kivételes beengedés: `forceOverride` + kötelező indoklás, audittal.
    */
-  scanCheckIn(input: {
-    barcode: string;
-    visitType?: VisitType;
-    serviceId?: string;
-    forceDuplicate?: boolean;
-  }): CheckInResultPayload {
+  scanCheckIn(
+    input: {
+      barcode: string;
+      visitType?: VisitType;
+      serviceId?: string;
+      forceDuplicate?: boolean;
+    } & CheckInOverrideRequestDto,
+  ): CheckInResultPayload {
+    const overrideReason = requireOverrideReason(input);
     const state = this.load();
     const barcode = input.barcode.trim();
     const now = new Date();
@@ -1774,13 +2312,36 @@ class MockStudioEngine {
         const activePass = (guest.passes ?? []).find(
           (p) => p.id === recent.guestPassId,
         );
+        // A korábbi belépés szövege és kategóriája, nem égetett köredzés (TICKET-43, mint az
+        // API-n): kezelésnél a levonás szolgáltatása, köredzésnél a bérleté, bérlet nélkül a tagságé.
+        const isCircuit = recent.visitType !== VisitType.TREATMENT;
+        const usage = (guest.passes ?? [])
+          .flatMap((p) => p.usageLogs ?? [])
+          .find((u) => u.checkInId === recent.id);
+        const memberships = guest.memberships ?? [];
+        const membership =
+          memberships.find((m) => m.status === MembershipStatus.ACTIVE) ??
+          memberships[0];
+        const priorServiceId =
+          usage?.serviceId ??
+          activePass?.serviceId ??
+          (isCircuit && !activePass ? membership?.serviceId : null);
+        const priorService = priorServiceId
+          ? state.services.find((s) => s.id === priorServiceId)
+          : undefined;
         const dupPayload: CheckInResultPayload = {
           checkInId: recent.id,
-          mode: 'CIRCUIT_GREETING',
+          mode: isCircuit ? 'CIRCUIT_GREETING' : 'TREATMENT_GREETING',
           status: CheckInStatus.DUPLICATE_SCAN,
           guestId: guest.id,
           barcode: guest.barcode,
           guestName: guestFullName,
+          serviceName:
+            priorService?.name ?? (isCircuit ? 'Köredzés' : undefined),
+          ...greetingFields(
+            priorService,
+            isCircuit ? ServiceCategory.CIRCUIT : null,
+          ),
           passName: activePass?.passTemplateName ?? recent.passName ?? undefined,
           passType: activePass?.type,
           remainingPasses:
@@ -1807,85 +2368,126 @@ class MockStudioEngine {
       (m) => m.status === MembershipStatus.PAUSED,
     );
 
-    let overdueAmountHuf = 0;
-    let maxOverdueDays = 0;
-    for (const m of guest.memberships ?? []) {
-      for (const d of m.dues ?? []) {
-        if (
-          d.status === MembershipDueStatus.PAID ||
-          d.status === MembershipDueStatus.WAIVED
-        ) {
-          continue;
-        }
-        const rem = Math.max(0, d.amountHuf - d.paidAmountHuf);
-        if (rem > 0 && new Date(d.dueDate) < now) {
-          overdueAmountHuf += rem;
-          const days = Math.ceil(
-            (now.getTime() - new Date(d.dueDate).getTime()) /
-              (24 * 60 * 60 * 1000),
-          );
-          if (days > maxOverdueDays) maxOverdueDays = days;
-        }
-      }
-    }
+    const passes = guest.passes ?? [];
+    const serviceOf = (id: string | null | undefined) =>
+      state.services.find((s) => s.id === id);
+    // Csak nőknek szóló tagság / bérlet: férfi vendéggel nem számít (TICKET-42, mint az API-n).
+    // Tartozás a türelmi időn túl: elutasítás, kivételes beengedéssel feloldható (TICKET-15).
+    const access = resolveCheckInAccess(
+      {
+        ...entryDebtInput(guest, state.payments, now),
+        override: overrideReason !== null,
+        guestGender: guest.gender,
+        memberships: (guest.memberships ?? []).map((m) => ({
+          ...m,
+          womenOnly: serviceOf(m.serviceId)?.womenOnly ?? false,
+        })),
+        passes: passes.map((p) => ({
+          ...p,
+          serviceCategory: serviceOf(p.serviceId)?.category ?? null,
+          womenOnly: serviceOf(p.serviceId)?.womenOnly ?? false,
+        })),
+      },
+      now,
+    );
+    const { entitlement, debt } = access;
 
     const warnings: CheckInWarningCode[] = [];
-    if (overdueAmountHuf > 0) warnings.push('OVERDUE_DUES');
+    if (debt.duesOverdueHuf > 0) warnings.push('OVERDUE_DUES');
     if (pausedMembership && !activeMembership)
       warnings.push('MEMBERSHIP_PAUSED');
+    const used =
+      entitlement.kind === 'CIRCUIT_MEMBERSHIP'
+        ? entitlement.membership
+        : entitlement.kind === 'CIRCUIT_PASS'
+          ? entitlement.pass
+          : null;
+    if (
+      used &&
+      womenOnlyAccess(guest.gender, used.womenOnly) === 'GENDER_MISSING'
+    ) {
+      warnings.push('GENDER_MISSING');
+    }
+    // Bérlet-hátralék (TICKET-14) a recepciónak; a tiltás a fenti `access` (TICKET-15, mint az API-n).
+    const passDebt = summarizePassDebts(
+      passes.map((p) => ({
+        debt: computePassDebt(p, passAllocations(p.id, state.payments)),
+        debtSince: p.debtSince,
+      })),
+    );
+    const overdue = {
+      overdueAmountHuf: debt.duesOverdueHuf > 0 ? debt.duesOverdueHuf : undefined,
+      overdueDays: debt.duesOverdueDays > 0 ? debt.duesOverdueDays : undefined,
+      passDebtHuf: passDebt.debtHuf > 0 ? passDebt.debtHuf : undefined,
+      passDebtSince: passDebt.since ?? undefined,
+      passDebtUnknown: passDebt.hasUnknown || undefined,
+      passDebtDays: debt.passDebtDays > 0 ? debt.passDebtDays : undefined,
+      overridden: access.overridden || undefined,
+    };
 
-    const passes = guest.passes ?? [];
-    const validPasses = passes.filter((p) => {
-      if (!p.isActive || p.isFrozen) return false;
-      if (new Date(p.startDate) > now || new Date(p.expirationDate) < now) {
-        return false;
-      }
-      if (p.type === PassType.TIME_BASED) return true;
-      return (p.remainingPasses ?? 0) > 0;
-    });
-
-    validPasses.sort((a, b) => {
-      if (a.type === PassType.TIME_BASED && b.type !== PassType.TIME_BASED)
-        return -1;
-      if (a.type !== PassType.TIME_BASED && b.type === PassType.TIME_BASED)
-        return 1;
-      return (
-        new Date(a.expirationDate).getTime() -
-        new Date(b.expirationDate).getTime()
+    // Köredzéses érkezés (aktív havi tagság vagy köredzésre érvényes időalapú bérlet) -> NINCS alkalomlevonás!
+    if (
+      entitlement.kind === 'CIRCUIT_MEMBERSHIP' ||
+      entitlement.kind === 'CIRCUIT_PASS'
+    ) {
+      const membership =
+        entitlement.kind === 'CIRCUIT_MEMBERSHIP'
+          ? entitlement.membership
+          : undefined;
+      const circuitPass =
+        entitlement.kind === 'CIRCUIT_PASS' ? entitlement.pass : undefined;
+      // A tagság vagy a bérlet valódi szolgáltatása (TICKET-43); nélküle köredzés.
+      const arrivalService = serviceOf(
+        membership ? membership.serviceId : circuitPass?.serviceId,
       );
-    });
+      if (
+        circuitPass &&
+        Math.ceil(
+          (new Date(circuitPass.expirationDate).getTime() - now.getTime()) /
+            (24 * 60 * 60 * 1000),
+        ) <= EXPIRING_SOON_THRESHOLD_DAYS
+      ) {
+        warnings.push('EXPIRING_SOON');
+      }
 
-    const activePass = validPasses[0];
-
-    // 2.3 Köredzéses érkezés: ha van aktív havi tagsága, vagy kifejezetten CIRCUIT_TRAINING módot választottak -> NINCS alkalomlevonás!
-    const isCircuitArrival =
-      input.visitType === VisitType.CIRCUIT_TRAINING ||
-      Boolean(activeMembership && input.visitType !== VisitType.TREATMENT) ||
-      activePass?.type === PassType.TIME_BASED;
-
-    if (isCircuitArrival && (activeMembership || activePass)) {
+      const visitId = `vis-${Date.now()}`;
       const checkInLog: LoggedCheckInDto = {
         id: `chk-${Date.now()}`,
         studioId: DEFAULT_STUDIO_ID,
         guestId: guest.id,
         guestName: guestFullName,
         guestBarcode: guest.barcode,
-        guestPassId: activePass?.id ?? null,
-        passName: activeMembership
-          ? `Havi Köredzés Tagság (${activeMembership.monthlyFeeHuf.toLocaleString('hu-HU')} Ft/hó)`
-          : (activePass?.passTemplateName ?? 'Köredzés'),
+        guestPassId: circuitPass?.id ?? null,
+        passName: membership
+          ? `Havi Köredzés Tagság (${membership.monthlyFeeHuf.toLocaleString('hu-HU')} Ft/hó)`
+          : (circuitPass?.passTemplateName ?? 'Köredzés'),
         visitType: VisitType.CIRCUIT_TRAINING,
         serviceName: 'Köredzés',
         userId: 'staff-default-1',
         staffName: 'Recepciós Munkatárs',
         status: CheckInStatus.SUCCESS,
-        reason: null,
+        // Kivételes beengedés (TICKET-15): a belépés okaként és auditként is rögzül.
+        reason: access.overridden ? `Kivételes beengedés: ${overrideReason}` : null,
+        visitId,
         createdAt: now.toISOString(),
       };
+      if (access.overridden && overrideReason) {
+        logCheckInOverride(
+          state,
+          {
+            checkInId: checkInLog.id,
+            guest,
+            debt,
+            passDebtHuf: passDebt.debtHuf,
+            reason: overrideReason,
+          },
+          now,
+        );
+      }
 
       state.checkIns.unshift(checkInLog);
       state.visits.unshift({
-        id: `vis-${Date.now()}`,
+        id: visitId,
         studioId: DEFAULT_STUDIO_ID,
         guestId: guest.id,
         guestName: guestFullName,
@@ -1911,14 +2513,17 @@ class MockStudioEngine {
         guestId: guest.id,
         barcode: guest.barcode,
         guestName: guestFullName,
-        serviceName: 'Köredzés',
+        serviceName: arrivalService?.name ?? 'Köredzés',
+        ...greetingFields(arrivalService, ServiceCategory.CIRCUIT),
         passName: checkInLog.passName ?? 'Köredzés',
+        passType: circuitPass?.type,
         remainingPasses: 'Korlátlan',
-        expirationDate: activePass?.expirationDate ?? null,
+        totalPasses: circuitPass?.totalPasses,
+        expirationDate: circuitPass?.expirationDate ?? null,
         warnings,
-        overdueAmountHuf: overdueAmountHuf > 0 ? overdueAmountHuf : undefined,
-        overdueDays: maxOverdueDays > 0 ? maxOverdueDays : undefined,
-        suggestedRenewalTemplateId: activePass?.passTemplateId ?? 'tpl-unlimited',
+        ...overdue,
+        suggestedRenewalTemplateId: circuitPass?.passTemplateId ?? 'tpl-unlimited',
+        isBirthday: isBirthdayToday(guest.birthDate, now),
         timestamp: now.toISOString(),
       };
 
@@ -1929,111 +2534,135 @@ class MockStudioEngine {
       return circuitPayload;
     }
 
-    if (!activePass) {
-      const hasFrozen = passes.some(
-        (p) => p.isActive && p.isFrozen && new Date(p.expirationDate) >= now,
-      );
-      const reason = hasFrozen
-        ? 'A vendég bérlete jelenleg fagyasztva van (szünetel).'
-        : pausedMembership
-          ? 'A vendég havi tagsága jelenleg szüneteltetve van.'
-          : 'Nincs érvényes bérlet vagy aktív havi tagság (lejárt vagy elfogytak az alkalmak)!';
-      const lastPass = passes[0];
-
-      const deniedLog: LoggedCheckInDto = {
-        id: `chk-${Date.now()}`,
-        studioId: DEFAULT_STUDIO_ID,
-        guestId: guest.id,
-        guestName: guestFullName,
-        guestBarcode: guest.barcode,
-        guestPassId: lastPass?.id ?? null,
-        passName: lastPass?.passTemplateName ?? null,
-        userId: 'staff-default-1',
-        staffName: 'Recepciós Munkatárs',
-        status: CheckInStatus.DENIED,
-        reason,
-        createdAt: now.toISOString(),
-      };
-
-      state.checkIns.unshift(deniedLog);
-      this.save(state);
-
-      const deniedPayload: CheckInResultPayload = {
-        checkInId: deniedLog.id,
-        mode: 'CIRCUIT_GREETING',
-        status: CheckInStatus.DENIED,
+    // Csak kezelésre szóló bérlet (TICKET-39, mint az API-n): nincs belépés és monitor-esemény,
+    // a recepción a kezelésválasztó nyílik meg; a levonás a `deductPassUsage`-dzsel történik.
+    if (entitlement.kind === 'TREATMENT_SELECTION') {
+      return {
+        status: CheckInStatus.TREATMENT_SELECTION_REQUIRED,
         guestId: guest.id,
         barcode: guest.barcode,
         guestName: guestFullName,
-        reason,
+        reason:
+          'Alkalmas bérlet: a belépés a kezelés kiválasztásával és az alkalom levonásával rögzül.',
         warnings,
-        overdueAmountHuf: overdueAmountHuf > 0 ? overdueAmountHuf : undefined,
-        overdueDays: maxOverdueDays > 0 ? maxOverdueDays : undefined,
-        suggestedRenewalTemplateId: lastPass?.passTemplateId ?? 'tpl-10',
+        ...overdue,
+        treatmentOptions: entitlement.passes.map((p) => ({
+          passId: p.id,
+          passName: p.passTemplateName ?? 'Bérlet',
+          passType: p.type,
+          serviceId: p.serviceId ?? null,
+          serviceName:
+            p.serviceName ??
+            state.services.find((s) => s.id === p.serviceId)?.name ??
+            null,
+          remainingPasses:
+            p.type === PassType.TIME_BASED
+              ? ('Korlátlan' as const)
+              : (p.remainingPasses ?? 0),
+          expirationDate: p.expirationDate,
+        })),
         timestamp: now.toISOString(),
       };
-
-      broadcastToLocalMonitors({
-        type: 'CHECKIN_RESULT',
-        payload: deniedPayload,
-      });
-      return deniedPayload;
     }
 
-    // Ha nincs havi tagsága, de van alkalmas bérlete és nem köredzésre jött -> levonás az aktív bérletről
-    return this.deductPassUsage({
+    const reason = entitlement.overridable
+      ? debtDeniedMessage(debt, passDebt.debtHuf)
+      : ARRIVAL_DENIED_MESSAGES[entitlement.reason];
+    const lastPass = passes[0];
+
+    const deniedLog: LoggedCheckInDto = {
+      id: `chk-${Date.now()}`,
+      studioId: DEFAULT_STUDIO_ID,
       guestId: guest.id,
-      passId: activePass.id,
-      serviceId: activePass.serviceId ?? 'srv-reformer',
-      note: 'Gyors vonalkódos kezeléslevonás',
+      guestName: guestFullName,
+      guestBarcode: guest.barcode,
+      guestPassId: lastPass?.id ?? null,
+      passName: lastPass?.passTemplateName ?? null,
+      userId: 'staff-default-1',
+      staffName: 'Recepciós Munkatárs',
+      status: CheckInStatus.DENIED,
+      reason,
+      createdAt: now.toISOString(),
+    };
+
+    state.checkIns.unshift(deniedLog);
+    this.save(state);
+
+    const deniedPayload: CheckInResultPayload = {
+      checkInId: deniedLog.id,
+      mode: 'CIRCUIT_GREETING',
+      status: CheckInStatus.DENIED,
+      guestId: guest.id,
+      barcode: guest.barcode,
+      guestName: guestFullName,
+      reason,
+      deniedReasonCode: entitlement.reason,
+      debtReasons: entitlement.overridable ? debt.reasons : undefined,
+      overrideAllowed: entitlement.overridable || undefined,
+      warnings,
+      ...overdue,
+      suggestedRenewalTemplateId: lastPass?.passTemplateId ?? 'tpl-10',
+      timestamp: now.toISOString(),
+    };
+
+    broadcastToLocalMonitors({
+      type: 'CHECKIN_RESULT',
+      payload: deniedPayload,
     });
+    return deniedPayload;
   }
 
-  revokeCheckIn(checkInId: string): CheckInRevokedPayload {
+  /**
+   * Téves beléptetés sztornója: a kapcsolt levonás visszavonása (egyszer), a látogatás törlése,
+   * naplózva — az API `revokeCheckIn` párja.
+   */
+  revokeCheckIn(checkInId: string, reason?: string): CheckInRevokedPayload {
     const state = this.load();
+    const now = new Date();
     const checkIn = state.checkIns.find((c) => c.id === checkInId);
     if (!checkIn) throw appError('CHECKIN.NOT_FOUND');
-    if (checkIn.status !== CheckInStatus.SUCCESS) {
-      throw appError('CHECKIN.NOT_REVOCABLE', {
-        message: 'Csak sikeres beléptetés sztornózható.',
-      });
+
+    const why = reason?.trim() || 'Téves beléptetés';
+    if (!voidArrival(state, checkIn, `Recepciós sztornó: ${why}`)) {
+      throw appError('CHECKIN.NOT_REVOCABLE');
     }
 
-    let restoredRemaining: number | 'Korlátlan' = 'Korlátlan';
     const guest = state.guests.find((g) => g.id === checkIn.guestId);
-    if (
-      guest &&
-      checkIn.guestPassId &&
-      checkIn.visitType !== VisitType.CIRCUIT_TRAINING
-    ) {
-      const pass = (guest.passes ?? []).find(
-        (p) => p.id === checkIn.guestPassId,
+    const checkInPass = (guest?.passes ?? []).find(
+      (p) => p.id === checkIn.guestPassId,
+    );
+    let restoredRemaining: number | 'Korlátlan' =
+      checkInPass && isOccasionPassType(checkInPass.type)
+        ? (checkInPass.remainingPasses ?? 0)
+        : 'Korlátlan';
+
+    const usage = (checkInPass?.usageLogs ?? []).find(
+      (u) => u.checkInId === checkIn.id && u.delta < 0 && !u.reversedAt,
+    );
+    const reversesDeduction = !!usage;
+    if (checkInPass && usage) {
+      restoredRemaining = reverseDeduction(
+        checkInPass,
+        usage,
+        `Beléptetés sztornó: ${why}`,
+        now,
       );
-      if (pass && pass.type === PassType.OCCASION_BASED) {
-        pass.remainingPasses = (pass.remainingPasses ?? 0) + 1;
-        pass.calculatedRemainingPasses = pass.remainingPasses;
-        pass.isActive = true;
-        restoredRemaining = pass.remainingPasses;
-        pass.usageLogs = [
-          {
-            id: `ulog-${Date.now()}`,
-            guestPassId: pass.id,
-            guestId: guest.id,
-            guestName: checkIn.guestName,
-            delta: 1,
-            usedAt: new Date().toISOString(),
-            note: 'Recepciós sztornó (téves beléptetés visszavonva)',
-          },
-          ...(pass.usageLogs ?? []),
-        ];
-      }
     }
 
-    checkIn.status = CheckInStatus.CANCELLED;
-    checkIn.reason = 'Recepciós által sztornózva';
+    logCorrection(
+      state,
+      {
+        action: 'CHECKIN_REVOKED',
+        entityType: 'LoggedCheckIn',
+        entityId: checkIn.id,
+        details: `Beléptetés sztornózva (${checkIn.guestName})${reversesDeduction ? ', a levonás visszavonva' : ''}: ${why}`,
+      },
+      now,
+    );
+
     for (const dev of state.devices) {
       if (!dev.pairingCode && dev.isActive) {
-        dev.lastSeenAt = new Date().toISOString();
+        dev.lastSeenAt = now.toISOString();
         dev.lastActivityType = `Sztornó megjelenítve (${checkIn.guestName})`;
       }
     }
@@ -2044,7 +2673,7 @@ class MockStudioEngine {
       guestId: checkIn.guestId,
       guestName: checkIn.guestName,
       restoredRemainingPasses: restoredRemaining,
-      timestamp: new Date().toISOString(),
+      timestamp: now.toISOString(),
     };
 
     broadcastToLocalMonitors({
@@ -2056,7 +2685,15 @@ class MockStudioEngine {
 
   getTodayCheckIns(): LoggedCheckInDto[] {
     const state = this.load();
-    return state.checkIns;
+    // Kivételes beengedés jelölése (TICKET-18), mint az API-n: a `CHECKIN_OVERRIDE` auditból.
+    const overriddenIds = new Set(
+      state.auditLogs
+        .filter((a) => a.action === 'CHECKIN_OVERRIDE' && a.entityType === 'LoggedCheckIn')
+        .map((a) => a.entityId),
+    );
+    return state.checkIns.map((c) =>
+      overriddenIds.has(c.id) ? { ...c, overridden: true } : c,
+    );
   }
 
   recordPayment(input: RecordPaymentRequestDto): PaymentDto {
@@ -2095,9 +2732,11 @@ class MockStudioEngine {
       }
     }
 
+    // Csak a vendég saját bérletéhez (a hátralékát csökkenti), mint az API-n.
     if (input.passId) {
       const p = (guest.passes ?? []).find((x) => x.id === input.passId);
-      passName = p?.passTemplateName ?? 'Bérlet';
+      if (!p) throw appError('PASS.NOT_FOUND');
+      passName = p.passTemplateName ?? 'Bérlet';
     }
 
     const payId = `pay-${Date.now()}`;
@@ -2140,6 +2779,7 @@ class MockStudioEngine {
 
   createMembership(input: {
     guestId: string;
+    serviceId?: string;
     monthlyFeeHuf: number;
     startDate?: string;
     dueDay?: number;
@@ -2148,44 +2788,45 @@ class MockStudioEngine {
     const guest = state.guests.find((g) => g.id === input.guestId);
     if (!guest) throw appError('GUEST.NOT_FOUND');
 
-    const start = input.startDate ? new Date(input.startDate) : new Date();
-    const dueDay = input.dueDay ?? 10;
-    const period = start.toISOString().slice(0, 7);
-    const dueDate = new Date(start.getFullYear(), start.getMonth(), dueDay);
-    const memId = `mem-${Date.now()}`;
+    // A havi tagság a köredzés szolgáltatáshoz kötődik (TICKET-42, mint az API-n).
+    const service = input.serviceId
+      ? state.services.find((s) => s.id === input.serviceId)
+      : pickCircuitMembershipService(state.services);
+    if (input.serviceId && !service) {
+      throw appError('COMMON.NOT_FOUND', {
+        message: 'A tagsághoz kiválasztott szolgáltatás nem található.',
+      });
+    }
+    if (womenOnlyAccess(guest.gender, service?.womenOnly) === 'DENIED') {
+      throw appError('PASS.WOMEN_ONLY', {
+        message:
+          'A köredzés tagság csak nőknek szól, férfi vendégnek nem adható el.',
+      });
+    }
+
+    const now = new Date();
+    const start = input.startDate ? new Date(input.startDate) : now;
 
     const membership: MembershipDto = {
-      id: memId,
+      id: `mem-${Date.now()}`,
       studioId: DEFAULT_STUDIO_ID,
       guestId: guest.id,
       guestName: `${guest.lastName} ${guest.firstName}`,
+      serviceId: service?.id ?? null,
+      serviceName: service?.name ?? null,
       monthlyFeeHuf: input.monthlyFeeHuf,
       startDate: start.toISOString(),
-      dueDay,
+      dueDay: input.dueDay ?? 10,
       status: MembershipStatus.ACTIVE,
       pausedAt: null,
       terminatedAt: null,
-      createdAt: new Date().toISOString(),
-      dues: [
-        {
-          id: `due-${Date.now()}`,
-          membershipId: memId,
-          guestId: guest.id,
-          guestName: `${guest.lastName} ${guest.firstName}`,
-          period,
-          dueDate: dueDate.toISOString(),
-          amountHuf: input.monthlyFeeHuf,
-          paidAmountHuf: 0,
-          remainingHuf: input.monthlyFeeHuf,
-          status: MembershipDueStatus.PENDING,
-          overdueDays: 0,
-          overdueBucket: OverdueBucket.NONE,
-          createdAt: new Date().toISOString(),
-        },
-      ],
+      resumedAt: null,
+      createdAt: now.toISOString(),
+      dues: [],
     };
 
     guest.memberships = [membership, ...(guest.memberships ?? [])];
+    this.syncMembershipDues(guest, now);
     this.save(state);
     return membership;
   }
@@ -2195,22 +2836,85 @@ class MockStudioEngine {
     input: { status: MembershipStatus; monthlyFeeHuf?: number; dueDay?: number },
   ): MembershipDto {
     const state = this.load();
-    const now = new Date().toISOString();
+    const now = new Date();
     for (const g of state.guests) {
       const m = (g.memberships ?? []).find((x) => x.id === membershipId);
       if (m) {
+        // Mint az API-ban: előbb a váltás előtti állapot szerinti pótlás.
+        this.syncMembershipDues(g, now);
+
+        const billingStops = stopsBilling(m.status, input.status);
+        const stamps = getMembershipStatusTimestamps(m, input.status, now);
         m.status = input.status;
         if (input.monthlyFeeHuf !== undefined)
           m.monthlyFeeHuf = input.monthlyFeeHuf;
         if (input.dueDay !== undefined) m.dueDay = input.dueDay;
-        m.pausedAt = input.status === MembershipStatus.PAUSED ? now : null;
-        m.terminatedAt =
-          input.status === MembershipStatus.TERMINATED ? now : null;
+        m.pausedAt = stamps.pausedAt?.toISOString() ?? null;
+        m.terminatedAt = stamps.terminatedAt?.toISOString() ?? null;
+        if (stamps.resumedAt) m.resumedAt = stamps.resumedAt.toISOString();
+
+        if (billingStops) {
+          const allocatedDueIds = new Set(
+            state.payments.flatMap((p) => [
+              ...(p.membershipDueId ? [p.membershipDueId] : []),
+              ...(p.allocations ?? []).flatMap((a) =>
+                a.membershipDueId ? [a.membershipDueId] : [],
+              ),
+            ]),
+          );
+          m.dues = (m.dues ?? []).filter(
+            (d) => allocatedDueIds.has(d.id) || !isDueRemovableOnStop(d, now),
+          );
+        }
         this.save(state);
         return m;
       }
     }
     throw appError('MEMBERSHIP.NOT_FOUND');
+  }
+
+  /**
+   * Hiányzó havi esedékességek pótlása és a késés frissítése egy vendég
+   * tagságain (az API `ensureDuesForGuest` párja).
+   * @returns igaz, ha új esedékesség jött létre (mentés kell)
+   */
+  private syncMembershipDues(guest: GuestDto, now: Date): boolean {
+    const guestName = `${guest.lastName} ${guest.firstName}`;
+    let added = false;
+    for (const m of guest.memberships ?? []) {
+      const dues = m.dues ?? [];
+      const missing = getMissingDues(
+        m,
+        dues.map((d) => d.period),
+        now,
+      );
+      for (const { period, dueDate } of missing) {
+        added = true;
+        dues.push({
+          id: `due-${m.id}-${period}`,
+          membershipId: m.id,
+          guestId: guest.id,
+          guestName,
+          period,
+          dueDate: dueDate.toISOString(),
+          amountHuf: m.monthlyFeeHuf,
+          paidAmountHuf: 0,
+          remainingHuf: m.monthlyFeeHuf,
+          status: MembershipDueStatus.PENDING,
+          overdueDays: 0,
+          overdueBucket: OverdueBucket.NONE,
+          createdAt: now.toISOString(),
+        });
+      }
+      for (const d of dues) {
+        d.remainingHuf = Math.max(0, d.amountHuf - d.paidAmountHuf);
+        d.overdueDays =
+          d.remainingHuf > 0 ? getOverdueDays(d.dueDate, now) : 0;
+        d.overdueBucket = getOverdueBucket(d.overdueDays);
+      }
+      m.dues = dues.sort((a, b) => b.dueDate.localeCompare(a.dueDate));
+    }
+    return added;
   }
 
   addMembershipDue(
@@ -2223,12 +2927,7 @@ class MockStudioEngine {
       const m = (g.memberships ?? []).find((x) => x.id === membershipId);
       if (m) {
         const dueDateObj = new Date(input.dueDate);
-        const overdueDays =
-          dueDateObj < now
-            ? Math.ceil(
-                (now.getTime() - dueDateObj.getTime()) / (24 * 60 * 60 * 1000),
-              )
-            : 0;
+        const overdueDays = getOverdueDays(dueDateObj, now);
         const due: MembershipDueDto = {
           id: `due-${Date.now()}`,
           membershipId: m.id,
@@ -2241,7 +2940,7 @@ class MockStudioEngine {
           remainingHuf: input.amountHuf,
           status: MembershipDueStatus.PENDING,
           overdueDays,
-          overdueBucket: getOverdueBucketForDays(overdueDays),
+          overdueBucket: getOverdueBucket(overdueDays),
           createdAt: now.toISOString(),
         };
         m.dues = [due, ...(m.dues ?? [])];
@@ -2255,6 +2954,9 @@ class MockStudioEngine {
   getOverdueMemberships(): OverdueReportDto {
     const state = this.load();
     const now = new Date();
+    let added = false;
+    for (const g of state.guests) added = this.syncMembershipDues(g, now) || added;
+    if (added) this.save(state);
     const items: OverdueSummaryItemDto[] = [];
     const buckets: OverdueReportDto['buckets'] = {
       DAYS_1_5: [],
@@ -2275,13 +2977,10 @@ class MockStudioEngine {
           const remainingHuf = Math.max(0, d.amountHuf - d.paidAmountHuf);
           if (remainingHuf <= 0) continue;
 
-          const diffDays = Math.ceil(
-            (now.getTime() - new Date(d.dueDate).getTime()) /
-              (24 * 60 * 60 * 1000),
-          );
+          const diffDays = getOverdueDays(d.dueDate, now);
           if (diffDays <= 0) continue;
 
-          const bucket = getOverdueBucketForDays(diffDays);
+          const bucket = getOverdueBucket(diffDays);
           const item: OverdueSummaryItemDto = {
             dueId: d.id,
             membershipId: m.id,
@@ -2318,10 +3017,10 @@ class MockStudioEngine {
   }
 
   getTodayDashboard(): TodayDashboardDto {
+    const overdue = this.getOverdueMemberships();
     const state = this.load();
     const now = new Date();
     const todayMmDd = `${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    const overdue = this.getOverdueMemberships();
     const finance = this.getDailyFinanceSummary();
 
     const expiringPasses: TodayDashboardDto['expiringPasses'] = [];
@@ -2462,19 +3161,32 @@ class MockStudioEngine {
       `${payment.note ?? ''} [SZTORNÓZVA${reason ? `: ${reason}` : ''}]`.trim();
 
     if (payment.guestPassId) {
+      // Csak a bérlet eladási (legkorábbi) befizetésének sztornója zárja le a bérletet;
+      // egy későbbi részlet sztornója nem (mint az API-n).
+      const salePayment = state.payments
+        .filter((p) => p.guestPassId === payment.guestPassId)
+        .reduce((first, p) =>
+          p.createdAt < first.createdAt ||
+          (p.createdAt === first.createdAt && p.id < first.id)
+            ? p
+            : first,
+        );
+      const isSalePayment = salePayment.id === payment.id;
       for (const g of state.guests) {
         const pass = (g.passes ?? []).find((p) => p.id === payment.guestPassId);
         if (pass) {
-          pass.isActive = false;
+          if (isSalePayment) pass.cancelledAt = new Date().toISOString();
           pass.usageLogs = [
             {
               id: `ulog-${Date.now()}`,
               guestPassId: pass.id,
               guestId: g.id,
               guestName: `${g.lastName} ${g.firstName}`,
+              employeeId: 'staff-default-1',
+              employeeName: 'Recepciós Munkatárs',
               delta: 0,
               usedAt: new Date().toISOString(),
-              note: `Fizetés és bérlet sztornózva${reason ? `: ${reason}` : ''}`,
+              note: `${isSalePayment ? 'Fizetés és bérlet sztornózva' : 'Részletfizetés sztornózva (a bérlet érvényes marad)'}${reason ? `: ${reason}` : ''}`,
             },
             ...(pass.usageLogs ?? []),
           ];
@@ -2500,16 +3212,16 @@ class MockStudioEngine {
       }
     }
 
-    state.auditLogs.unshift({
-      id: `audit-${Date.now()}`,
-      userId: 'staff-default-1',
-      userName: 'Recepciós Munkatárs',
-      action: 'PAYMENT_CANCELLED',
-      entityType: 'Payment',
-      entityId: payment.id,
-      createdAt: new Date().toISOString(),
-      details: `Fizetési tétel sztornózva (${payment.guestName}, ${payment.amount.toLocaleString('hu-HU')} Ft): ${reason ?? 'Recepciós korrekció'}`,
-    });
+    logCorrection(
+      state,
+      {
+        action: 'PAYMENT_CANCELLED',
+        entityType: 'Payment',
+        entityId: payment.id,
+        details: `Fizetési tétel sztornózva (${payment.guestName}, ${payment.amount.toLocaleString('hu-HU')} Ft): ${reason ?? 'Recepciós korrekció'}`,
+      },
+      new Date(),
+    );
 
     this.save(state);
     return payment;
@@ -2519,6 +3231,7 @@ class MockStudioEngine {
   addMeasurement(
     guestId: string,
     input: Partial<MeasurementDto>,
+    recordedBy?: Pick<AuthUserDto, 'id' | 'name'> | null,
   ): MeasurementDto {
     const state = this.load();
     const guest = state.guests.find((g) => g.id === guestId);
@@ -2537,13 +3250,43 @@ class MockStudioEngine {
       thighCm: input.thighCm ?? null,
       armCm: input.armCm ?? null,
       chestCm: input.chestCm ?? null,
+      // TICKET-56: Omron mérő, felvételi körfogatok és a forrás vendégfelvétel.
+      bmi: input.bmi ?? null,
+      skeletalMusclePct: input.skeletalMusclePct ?? null,
+      restingMetabolismKcal: input.restingMetabolismKcal ?? null,
+      abdomenCm: input.abdomenCm ?? null,
+      aboveKneeCm: input.aboveKneeCm ?? null,
+      calfCm: input.calfCm ?? null,
+      intakeSessionId: input.intakeSessionId ?? null,
       note: input.note?.trim() || null,
-      recordedByName: 'Recepciós Munkatárs',
+      recordedById: recordedBy?.id ?? null,
+      recordedByName: recordedBy?.name ?? 'Recepciós Munkatárs',
     };
 
     guest.measurements = [created, ...(guest.measurements ?? [])];
     this.save(state);
     return created;
+  }
+
+  // Ugyanaz a szabály, mint az API-ban: admin vagy a rögzítő munkatárs (TICKET-8).
+  deleteMeasurement(
+    guestId: string,
+    measurementId: string,
+    user: Pick<AuthUserDto, 'id' | 'role'> | null,
+  ): { deletedId: string } {
+    const state = this.load();
+    const guest = state.guests.find((g) => g.id === guestId);
+    const measurement = guest?.measurements?.find((m) => m.id === measurementId);
+    if (!guest || !measurement) throw appError('GUEST.MEASUREMENT_NOT_FOUND');
+    if (!canDeleteMeasurement(user, measurement)) {
+      throw appError('GUEST.MEASUREMENT_DELETE_FORBIDDEN');
+    }
+
+    guest.measurements = (guest.measurements ?? []).filter(
+      (m) => m.id !== measurementId,
+    );
+    this.save(state);
+    return { deletedId: measurementId };
   }
 
   addPhoto(
@@ -2558,6 +3301,7 @@ class MockStudioEngine {
       height?: number;
       visibilityRole?: Role;
       note?: string | null;
+      purpose?: GuestPhotoDto['purpose'];
     },
   ): GuestPhotoDto {
     const state = this.load();
@@ -2578,6 +3322,7 @@ class MockStudioEngine {
       width: input.width ?? 0,
       height: input.height ?? 0,
       visibilityRole: input.visibilityRole ?? Role.RECEPTIONIST,
+      purpose: input.purpose ?? 'PROGRESS',
       note: input.note?.trim() || null,
     };
 
@@ -2675,31 +3420,19 @@ class MockStudioEngine {
     return created;
   }
 
-  sendGuestEmailLog(
-    guestId: string,
-    input: { subject: string; messageType: string },
-  ): MessageLogDto {
+  /** Leiratkozás a marketing levelekről (TICKET-55, a `mock-mail` nyilvános oldalához). */
+  markGuestUnsubscribed(guestId: string): GuestDto {
     const state = this.load();
     const guest = state.guests.find((g) => g.id === guestId);
     if (!guest) throw appError('GUEST.NOT_FOUND');
-
-    const created: MessageLogDto = {
-      id: `msg-${Date.now()}`,
-      guestId,
-      guestName: `${guest.lastName} ${guest.firstName}`,
-      recipientEmail: guest.email || 'nincs-email@reform.hu',
-      subject: input.subject.trim(),
-      messageType: input.messageType,
-      status: guest.email ? MessageStatus.DELIVERED : MessageStatus.FAILED,
-      sentAt: new Date().toISOString(),
-      errorDetails: guest.email
-        ? null
-        : 'A vendégnek nincs rögzített e-mail címe.',
-    };
-
-    guest.messageLogs = [created, ...(guest.messageLogs ?? [])];
-    this.save(state);
-    return created;
+    if (!guest.unsubscribedAt || guest.marketingConsent) {
+      const now = new Date().toISOString();
+      guest.unsubscribedAt ??= now;
+      guest.marketingConsent = false;
+      guest.marketingConsentAt = now;
+      this.save(state);
+    }
+    return guest;
   }
 
   getAuditLogs(): AuditLogDto[] {
@@ -2724,6 +3457,9 @@ class MockStudioEngine {
     }
     return {
       processed: results.length,
+      treatmentSelectionRequired: results.filter(
+        (r) => r.status === CheckInStatus.TREATMENT_SELECTION_REQUIRED,
+      ).length,
       results,
     };
   }
@@ -2750,7 +3486,7 @@ class MockStudioEngine {
     return trimmed;
   }
 
-  initDisplayPairing(name: string): DisplayDeviceDto {
+  initDisplayPairing(name: string, kind: DisplayDeviceKind = 'MONITOR'): DisplayDeviceDto {
     const state = this.load();
     const cleanName = this.ensureUniqueDeviceName(state.devices, name);
     const now = new Date();
@@ -2760,6 +3496,7 @@ class MockStudioEngine {
     const device: DisplayDeviceDto = {
       id: `dev-${Date.now()}`,
       name: cleanName,
+      kind,
       status: 'PENDING_PAIRING',
       pairingCode: code,
       pairingExpiresAt: expiresAt.toISOString(),
@@ -2948,6 +3685,33 @@ class MockStudioEngine {
 
   getDisplayDevices(): DisplayDeviceDto[] {
     return this.load().devices.map((d) => normalizeDisplayDevice(d));
+  }
+
+  private loadTourState(): StoredTourState {
+    if (typeof window === 'undefined') return readTourState(null);
+    try {
+      return readTourState(JSON.parse(localStorage.getItem(TOURS_KEY) ?? 'null'));
+    } catch {
+      return readTourState(null);
+    }
+  }
+
+  getTourState(): TourStateDto {
+    return { seen: this.loadTourState().seen };
+  }
+
+  recordTourEvent(event: TourEventDto): TourStateDto {
+    if (
+      event.kind === 'seen' &&
+      (!TOUR_ID_PATTERN.test(event.id) || event.step < 0 || event.step > TOUR_STEP_MAX)
+    ) {
+      throw appError('COMMON.VALIDATION_FAILED');
+    }
+    const next = applyTourEvent(this.loadTourState(), event);
+    if (typeof window !== 'undefined') {
+      localStorage.setItem(TOURS_KEY, JSON.stringify(next));
+    }
+    return { seen: next.seen };
   }
 }
 

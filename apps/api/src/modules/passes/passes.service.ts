@@ -5,17 +5,51 @@ import {
   CheckInRevokedPayload,
   CheckInStatus,
   CheckInWarningCode,
+  computePassDebt,
+  computeRemainingPasses,
+  countActiveDeductions,
+  DAY_TICKET_DURATION_DAYS,
+  DAY_TICKET_TOTAL_PASSES,
+  dayTicketValidUntil,
+  debtDeniedMessage,
   DEFAULT_STUDIO_ID,
+  evaluateEntryDebt,
   EXPIRING_SOON_THRESHOLD_DAYS,
+  frozenDaysBetween,
+  greetingFields,
+  isBirthdayToday,
+  getPassStatus,
+  isPassFreezable,
+  isPassOpen,
+  nextPassDebtSince,
+  passCoversService,
+  passDeductionError,
   GuestPassDto,
   PassTemplateDto,
   PassType,
   PassUsageLogDto,
   ServiceCategory,
   ServiceDto,
+  toStudioDayKey,
+  womenOnlyAccess,
 } from '@reform/shared';
 import { PrismaService } from '../../prisma/prisma.service';
+import { loadBookingSettings, type Tx } from '../bookings/booking-engine';
+import {
+  entryDebtInput,
+  guestPassDebtHuf,
+  logCheckInOverride,
+  requireOverrideReason,
+} from '../check-ins/check-in-override';
 import { MonitorGateway } from '../monitor/monitor.gateway';
+import {
+  logCorrection,
+  recordArrival,
+  recordDeduction,
+  reverseDeduction,
+  voidArrival,
+} from './pass-ledger';
+import { PASS_DEBT_INCLUDE, passDebtFields } from './pass-debt';
 import {
   CreatePassTemplateDto,
   CreateServiceDto,
@@ -53,6 +87,7 @@ export class PassesService {
       category: s.category as unknown as ServiceCategory,
       durationMinutes: s.durationMinutes,
       priceHuf: s.priceHuf,
+      womenOnly: s.womenOnly,
       isActive: s.isActive,
       createdAt: s.createdAt.toISOString(),
     }));
@@ -69,6 +104,7 @@ export class PassesService {
         category: dto.category,
         durationMinutes: dto.durationMinutes,
         priceHuf: dto.priceHuf,
+        womenOnly: dto.womenOnly ?? false,
       },
     });
 
@@ -79,6 +115,7 @@ export class PassesService {
       category: created.category as unknown as ServiceCategory,
       durationMinutes: created.durationMinutes,
       priceHuf: created.priceHuf,
+      womenOnly: created.womenOnly,
       isActive: created.isActive,
       createdAt: created.createdAt.toISOString(),
     };
@@ -102,6 +139,7 @@ export class PassesService {
       studioId: t.studioId,
       serviceId: t.serviceId,
       serviceName: t.service?.name ?? null,
+      womenOnly: t.service?.womenOnly ?? false,
       name: t.name,
       type: t.type as unknown as PassType,
       totalPasses: t.totalPasses,
@@ -119,6 +157,8 @@ export class PassesService {
     if (dto.type === PassType.OCCASION_BASED && !dto.totalPasses) {
       throw appError('PASS.TEMPLATE_TOTAL_REQUIRED');
     }
+    // Napijegy: mindig egy alkalom, az érvényességet eladáskor a zárás adja (TICKET-7).
+    const isDayTicket = dto.type === PassType.DAY_TICKET;
 
     const created = await this.prisma.passTemplate.create({
       data: {
@@ -126,9 +166,12 @@ export class PassesService {
         serviceId: dto.serviceId || null,
         name: dto.name.trim(),
         type: dto.type,
-        totalPasses:
-          dto.type === PassType.OCCASION_BASED ? (dto.totalPasses ?? 1) : null,
-        durationDays: dto.durationDays,
+        totalPasses: isDayTicket
+          ? DAY_TICKET_TOTAL_PASSES
+          : dto.type === PassType.OCCASION_BASED
+            ? (dto.totalPasses ?? 1)
+            : null,
+        durationDays: isDayTicket ? DAY_TICKET_DURATION_DAYS : dto.durationDays,
         price: dto.price,
       },
       include: { service: true },
@@ -139,6 +182,7 @@ export class PassesService {
       studioId: created.studioId,
       serviceId: created.serviceId,
       serviceName: created.service?.name ?? null,
+      womenOnly: created.service?.womenOnly ?? false,
       name: created.name,
       type: created.type as unknown as PassType,
       totalPasses: created.totalPasses,
@@ -166,7 +210,8 @@ export class PassesService {
       data: {
         ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
         ...(dto.price !== undefined ? { price: dto.price } : {}),
-        ...(dto.durationDays !== undefined
+        ...(dto.durationDays !== undefined &&
+        existing.type !== 'DAY_TICKET'
           ? { durationDays: dto.durationDays }
           : {}),
         ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
@@ -179,6 +224,7 @@ export class PassesService {
       studioId: updated.studioId,
       serviceId: updated.serviceId,
       serviceName: updated.service?.name ?? null,
+      womenOnly: updated.service?.womenOnly ?? false,
       name: updated.name,
       type: updated.type as unknown as PassType,
       totalPasses: updated.totalPasses,
@@ -213,15 +259,39 @@ export class PassesService {
           message: 'A kiválasztott bérletsablon nem található vagy inaktív.',
         });
       }
+      // Csak nőknek szóló bérlet férfi vendégnek nem adható el (TICKET-42).
+      if (
+        womenOnlyAccess(guest.gender, template.service?.womenOnly) === 'DENIED'
+      ) {
+        throw appError('PASS.WOMEN_ONLY');
+      }
 
-      const startDate = dto.startDate ? new Date(dto.startDate) : new Date();
-      const expirationDate = new Date(
+      // Napijegy: a vásárlás napján zárásig érvényes; a lejáratot most számoljuk és tároljuk, így a
+      // nyitvatartás későbbi módosítása nem hat rá. Egyedi kezdődátum napijegynél nincs.
+      let startDate = dto.startDate ? new Date(dto.startDate) : new Date();
+      let expirationDate = new Date(
         startDate.getTime() + template.durationDays * 24 * 60 * 60 * 1000,
       );
+      let validUntil: Date | null = null;
+      if (template.type === 'DAY_TICKET') {
+        startDate = new Date();
+        validUntil = await this.dayTicketExpiry(tx, studioId, startDate);
+        expirationDate = validUntil;
+      }
       const amount =
         dto.customAmount !== undefined
           ? dto.customAmount
           : Number(template.price);
+      const priceHuf = Math.round(amount);
+      // Részletfizetés (TICKET-14): a most fizetett rész; a maradék a bérlet hátraléka.
+      const paidAmount = dto.paidAmount ?? amount;
+      if (Math.round(paidAmount) > priceHuf) {
+        throw appError('PASS.PAID_EXCEEDS_PRICE');
+      }
+      const now = new Date();
+      const debt = computePassDebt({ priceHuf }, [
+        { amountHuf: Math.round(paidAmount), isCancelled: false },
+      ]);
 
       const guestPass = await tx.guestPass.create({
         data: {
@@ -234,8 +304,11 @@ export class PassesService {
           remainingPasses: template.totalPasses,
           startDate,
           expirationDate,
+          validUntil,
           isActive: true,
           isFrozen: false,
+          priceHuf,
+          debtSince: nextPassDebtSince(null, debt, now),
         },
         include: {
           passTemplate: true,
@@ -260,24 +333,30 @@ export class PassesService {
           guestId: guest.id,
           guestPassId: guestPass.id,
           recordedByUserId: staffUserId,
-          amount,
+          amount: paidAmount,
           paymentMethod: dto.paymentMethod,
-          note: dto.note?.trim() || `${template.name} értékesítés`,
+          note:
+            dto.note?.trim() ||
+            `${template.name} értékesítés${debt.status === 'OUTSTANDING' ? ' [Részletfizetés]' : ''}`,
         },
       });
 
-      await tx.paymentAllocation
-        .create({
-          data: {
-            paymentId: payment.id,
-            passId: guestPass.id,
-            amountHuf: Math.round(amount),
-          },
-        })
-        .catch(() => null);
+      // A hátralék a hozzárendelésekből számolódik, ezért ez nem maradhat el (TICKET-14).
+      await tx.paymentAllocation.create({
+        data: {
+          paymentId: payment.id,
+          passId: guestPass.id,
+          amountHuf: Math.round(paidAmount),
+        },
+      });
 
       return {
-        pass: this.mapPass(guestPass),
+        pass: this.mapPass({
+          ...guestPass,
+          allocations: [
+            { amountHuf: Math.round(paidAmount), payment: { isCancelled: false } },
+          ],
+        }),
         paymentId: payment.id,
         amount: Number(payment.amount),
       };
@@ -296,6 +375,7 @@ export class PassesService {
     studioId = DEFAULT_STUDIO_ID,
   ): Promise<CheckInResultPayload> {
     const now = new Date();
+    const overrideReason = requireOverrideReason(dto);
 
     const payload = await this.prisma.$transaction(async (tx) => {
       if (dto.operationKey) {
@@ -318,6 +398,8 @@ export class PassesService {
             serviceName:
               existingOp.service?.name ??
               existingOp.guestPass.passTemplate.name,
+            // A korábbi levonás szolgáltatásának üdvözlése (TICKET-43).
+            ...greetingFields(existingOp.service),
             passName: existingOp.guestPass.passTemplate.name,
             passType: existingOp.guestPass.type as unknown as PassType,
             remainingPasses:
@@ -328,13 +410,32 @@ export class PassesService {
             expirationDate: existingOp.guestPass.expirationDate.toISOString(),
             warnings: [],
             suggestedRenewalTemplateId: existingOp.guestPass.passTemplateId,
+            isBirthday: isBirthdayToday(existingOp.guest.birthDate, now),
             timestamp: existingOp.usedAt.toISOString(),
           } satisfies CheckInResultPayload;
         }
       }
 
+      // A tagdíjak és a bérletek hátraléka a tartozás miatti tiltáshoz (TICKET-15).
       const guest = await tx.guest.findFirst({
         where: { id: dto.guestId, studioId },
+        include: {
+          memberships: { include: { dues: true } },
+          passes: {
+            select: {
+              createdAt: true,
+              priceHuf: true,
+              cancelledAt: true,
+              type: true,
+              remainingPasses: true,
+              startDate: true,
+              expirationDate: true,
+              validUntil: true,
+              isFrozen: true,
+              ...PASS_DEBT_INCLUDE,
+            },
+          },
+        },
       });
       if (!guest || !guest.isActive) {
         throw appError('GUEST.NOT_FOUND', {
@@ -344,7 +445,11 @@ export class PassesService {
 
       const pass = await tx.guestPass.findFirst({
         where: { id: dto.passId, guestId: guest.id, studioId },
-        include: { passTemplate: true, usageLogs: true },
+        include: {
+          passTemplate: { include: { service: true } },
+          service: true,
+          usageLogs: true,
+        },
       });
       if (!pass) {
         throw appError('PASS.NOT_FOUND', {
@@ -355,95 +460,90 @@ export class PassesService {
       const service = await tx.service.findFirst({
         where: { id: dto.serviceId, studioId },
       });
-      const serviceName = service?.name ?? pass.passTemplate.name;
-
-      if (pass.isFrozen) {
-        throw appError('PASS.FROZEN');
-      }
-
-      if (!pass.isActive || pass.expirationDate < now) {
-        throw appError('PASS.EXPIRED');
-      }
-
-      // Fennmaradó alkalmak ellenőrzése a nem visszavont felhasználásokból is
-      const activeDeductions = (pass.usageLogs ?? []).filter(
-        (u) => u.delta < 0 && !u.reversedAt,
-      ).length;
-      const computedRemaining =
-        pass.totalPasses !== null
-          ? Math.max(0, pass.totalPasses - activeDeductions)
-          : (pass.remainingPasses ?? 0);
-
-      let newRemaining: number | 'Korlátlan' = 'Korlátlan';
-
-      if (pass.type === 'OCCASION_BASED') {
-        if ((pass.remainingPasses ?? computedRemaining) <= 0) {
-          throw appError('PASS.NO_REMAINING');
-        }
-
-        const atomicUpdate = await tx.guestPass.updateMany({
-          where: {
-            id: pass.id,
-            isActive: true,
-            isFrozen: false,
-            remainingPasses: { gt: 0 },
-          },
-          data: {
-            remainingPasses: { decrement: 1 },
-          },
+      if (!service) {
+        throw appError('COMMON.NOT_FOUND', {
+          message: 'A kiválasztott kezelés nem található.',
         });
+      }
+      const serviceName = service.name;
 
-        if (atomicUpdate.count !== 1) {
-          throw appError('PASS.BALANCE_CHANGED');
-        }
-
-        const calcRem = (pass.remainingPasses ?? computedRemaining) - 1;
-        newRemaining = calcRem;
-
-        if (calcRem <= 0) {
-          await tx.guestPass.update({
-            where: { id: pass.id },
-            data: { isActive: false },
-          });
-        }
+      // Szolgáltatáshoz kötött bérletről csak az adott kezelés vonható le;
+      // a szolgáltatáshoz nem kötött (általános alkalmas) bérlet bármely kezelésre használható.
+      if (
+        !passCoversService(
+          pass.serviceId ?? pass.passTemplate.serviceId,
+          service.id,
+        )
+      ) {
+        throw appError('PASS.SERVICE_MISMATCH');
       }
 
-      const usageLog = await tx.passUsageLog.create({
-        data: {
-          guestPassId: pass.id,
-          guestId: guest.id,
-          serviceId: service?.id ?? null,
-          employeeId: staffUserId,
-          delta: -1,
-          operationKey: dto.operationKey ?? null,
-          note: dto.note?.trim() || `Kezelés: ${serviceName}`,
-        },
+      // Csak nőknek szóló kezelés vagy bérlet: férfi vendég nem léptethető be vele (TICKET-42).
+      const womenOnly = womenOnlyAccess(
+        guest.gender,
+        service.womenOnly ||
+          !!(pass.service ?? pass.passTemplate.service)?.womenOnly,
+      );
+      if (womenOnly === 'DENIED') throw appError('CHECKIN.WOMEN_ONLY');
+
+      const remaining = computeRemainingPasses(
+        pass.totalPasses,
+        pass.usageLogs ?? [],
+      );
+      const status = getPassStatus({ ...pass, remainingPasses: remaining }, now);
+      const deductionError = passDeductionError(status);
+      if (deductionError) throw appError(deductionError);
+
+      // Tartozás a türelmi időn túl (TICKET-15): csak kivételes beengedéssel (indoklás, audit).
+      const debt = evaluateEntryDebt(entryDebtInput(guest, now), now);
+      const passDebtHuf = guestPassDebtHuf(guest);
+      if (debt.blocked && !overrideReason) {
+        throw appError('CHECKIN.DEBT_BLOCKED', {
+          message: debtDeniedMessage(debt, passDebtHuf),
+        });
+      }
+      const overridden = debt.blocked && !!overrideReason;
+
+      const checkInLog = await recordArrival(tx, {
+        studioId,
+        guestId: guest.id,
+        guestPassId: pass.id,
+        staffUserId,
+        visitType: 'TREATMENT',
+        reason: overridden
+          ? `Kezelés: ${serviceName} (kivételes beengedés: ${overrideReason})`
+          : `Kezelés: ${serviceName}`,
       });
-
-      await tx.visit
-        .create({
-          data: {
-            studioId,
-            guestId: guest.id,
-            visitType: 'TREATMENT',
-            employeeId: staffUserId,
-          },
-        })
-        .catch(() => null);
-
-      const checkInLog = await tx.loggedCheckIn.create({
-        data: {
+      if (overridden && overrideReason) {
+        await logCheckInOverride(tx, {
           studioId,
+          staffUserId,
+          checkInId: checkInLog.id,
           guestId: guest.id,
-          guestPassId: pass.id,
-          userId: staffUserId,
-          visitType: 'TREATMENT',
-          status: 'SUCCESS',
-          reason: `Kezelés: ${serviceName}`,
+          guestName: `${guest.lastName} ${guest.firstName}`,
+          debt,
+          passDebtHuf,
+          reason: overrideReason,
+        });
+      }
+
+      const { usageId, remaining: newRemaining } = await recordDeduction(
+        tx,
+        { ...pass, remainingPasses: remaining },
+        {
+          guestId: guest.id,
+          staffUserId,
+          checkInId: checkInLog.id,
+          serviceId: service.id,
+          operationKey: dto.operationKey,
+          note: dto.note?.trim() || `Kezelés: ${serviceName}`,
+          balanceChangedError: 'PASS.BALANCE_CHANGED',
         },
-      });
+      );
 
       const warnings: CheckInWarningCode[] = [];
+      if (womenOnly === 'GENDER_MISSING') warnings.push('GENDER_MISSING');
+      // A napijegy egyetlen alkalmának felhasználása és aznapi lejárata várt, nem kell rá figyelmeztetés.
       if (pass.type === 'OCCASION_BASED' && typeof newRemaining === 'number') {
         if (newRemaining === 0) {
           warnings.push('DEPLETED_PASS');
@@ -458,26 +558,30 @@ export class PassesService {
       const daysLeft = Math.ceil(
         (pass.expirationDate.getTime() - now.getTime()) / (24 * 60 * 60 * 1000),
       );
-      if (daysLeft <= EXPIRING_SOON_THRESHOLD_DAYS) {
+      if (pass.type !== 'DAY_TICKET' && daysLeft <= EXPIRING_SOON_THRESHOLD_DAYS) {
         warnings.push('EXPIRING_SOON');
       }
 
       return {
         checkInId: checkInLog.id,
-        usageId: usageLog.id,
+        usageId,
         mode: 'TREATMENT_GREETING' as const,
         status: CheckInStatus.SUCCESS,
         guestId: guest.id,
         barcode: guest.barcode,
         guestName: `${guest.lastName} ${guest.firstName}`,
         serviceName,
+        // A monitor a kezelés kategóriájához illő szöveggel köszön (TICKET-43).
+        ...greetingFields(service),
         passName: pass.passTemplate.name,
         passType: pass.type as unknown as PassType,
         remainingPasses: newRemaining,
         totalPasses: pass.totalPasses,
         expirationDate: pass.expirationDate.toISOString(),
         warnings,
+        overridden: overridden || undefined,
         suggestedRenewalTemplateId: pass.passTemplateId,
+        isBirthday: isBirthdayToday(guest.birthDate, now),
         timestamp: now.toISOString(),
       } satisfies CheckInResultPayload;
     });
@@ -487,8 +591,9 @@ export class PassesService {
   }
 
   /**
-   * Téves levonás visszavonása (POST /api/pass-usages/:id/reverse)
-   * Kötelező indoklással, audit naplózással és a fennmaradó alkalmak helyes újraszámításával.
+   * Téves levonás visszavonása (POST /api/pass-usages/:id/reverse), kötelező indoklással.
+   * Csak `delta < 0` levonás vonható vissza, egyszer. A kapcsolt beléptetés is sztornózódik
+   * (és a látogatás törlődik), így a beléptetés-sztornó már nem ír jóvá még egyszer.
    */
   async reversePassUsage(
     usageId: string,
@@ -502,6 +607,7 @@ export class PassesService {
         include: {
           guestPass: { include: { guest: true, passTemplate: true } },
           service: true,
+          checkIn: true,
         },
       });
 
@@ -518,43 +624,27 @@ export class PassesService {
       }
 
       const now = new Date();
-      await tx.passUsageLog.update({
-        where: { id: usage.id },
-        data: {
-          reversedAt: now,
-          reversalReason: dto.reversalReason.trim(),
-        },
+      const reason = dto.reversalReason.trim();
+      const restoredRemaining = await reverseDeduction(tx, usage, reason, now);
+
+      const checkInVoided = usage.checkIn
+        ? await voidArrival(tx, usage.checkIn, `Levonás visszavonva: ${reason}`)
+        : false;
+
+      const guestName = `${usage.guestPass.guest.lastName} ${usage.guestPass.guest.firstName}`;
+      await logCorrection(tx, {
+        studioId,
+        staffUserId,
+        action: 'PASS_USAGE_REVERSED',
+        entityType: 'PassUsageLog',
+        entityId: usage.id,
+        details: `Alkalomlevonás visszavonva (${guestName})${checkInVoided ? ', a beléptetés sztornózva' : ''}: ${reason}`,
       });
 
-      let restoredRemaining: number | 'Korlátlan' = 'Korlátlan';
-      if (usage.guestPass.type === 'OCCASION_BASED') {
-        const updatedPass = await tx.guestPass.update({
-          where: { id: usage.guestPassId },
-          data: {
-            remainingPasses: { increment: 1 },
-            isActive: usage.guestPass.expirationDate >= now,
-          },
-        });
-        restoredRemaining = updatedPass.remainingPasses ?? 1;
-      }
-
-      await tx.auditLog
-        .create({
-          data: {
-            studioId,
-            userId: staffUserId,
-            action: 'PASS_USAGE_REVERSED',
-            entityType: 'PassUsageLog',
-            entityId: usage.id,
-            details: `Alkalomlevonás visszavonva (${usage.guestPass.guest.lastName} ${usage.guestPass.guest.firstName}): ${dto.reversalReason.trim()}`,
-          },
-        })
-        .catch(() => null);
-
       return {
-        checkInId: usage.id,
+        checkInId: usage.checkInId ?? usage.id,
         guestId: usage.guestPass.guestId,
-        guestName: `${usage.guestPass.guest.lastName} ${usage.guestPass.guest.firstName}`,
+        guestName,
         serviceName: usage.service?.name ?? usage.guestPass.passTemplate.name,
         restoredRemainingPasses: restoredRemaining,
         timestamp: now.toISOString(),
@@ -579,6 +669,9 @@ export class PassesService {
       if (!pass) {
         throw appError('PASS.NOT_FOUND');
       }
+      if (pass.type === 'DAY_TICKET') {
+        throw appError('PASS.DAY_TICKET_FIXED');
+      }
 
       const baseDate =
         pass.expirationDate.getTime() > Date.now()
@@ -588,8 +681,7 @@ export class PassesService {
         baseDate.getTime() + dto.additionalDays * 24 * 60 * 60 * 1000,
       );
 
-      const shouldActivate =
-        pass.type === 'TIME_BASED' || (pass.remainingPasses ?? 0) > 0;
+      const shouldActivate = isPassOpen(pass, pass.remainingPasses);
 
       const updated = await tx.guestPass.update({
         where: { id: pass.id },
@@ -597,7 +689,7 @@ export class PassesService {
           expirationDate: newExpiration,
           isActive: shouldActivate,
         },
-        include: { passTemplate: true, usageLogs: true },
+        include: { passTemplate: true, usageLogs: true, ...PASS_DEBT_INCLUDE },
       });
 
       await tx.passUsageLog.create({
@@ -616,12 +708,13 @@ export class PassesService {
   async toggleFreezePass(
     passId: string,
     dto: ToggleFreezePassDto,
+    staffUserId: string,
     studioId = DEFAULT_STUDIO_ID,
   ): Promise<GuestPassDto> {
     return this.prisma.$transaction(async (tx) => {
       const pass = await tx.guestPass.findFirst({
         where: { id: passId, studioId },
-        include: { passTemplate: true },
+        include: { passTemplate: true, usageLogs: true, ...PASS_DEBT_INCLUDE },
       });
 
       if (!pass) {
@@ -631,19 +724,38 @@ export class PassesService {
       const now = new Date();
 
       if (!pass.isFrozen) {
+        if (pass.type === 'DAY_TICKET') {
+          throw appError('PASS.DAY_TICKET_FIXED');
+        }
+        // Csak érvényes bérlet fagyasztható; a feloldás mindig mehet.
+        const status = getPassStatus(
+          {
+            ...pass,
+            remainingPasses: computeRemainingPasses(
+              pass.totalPasses,
+              pass.usageLogs,
+            ),
+          },
+          now,
+        );
+        if (!isPassFreezable(status)) {
+          throw appError('PASS.NOT_FREEZABLE');
+        }
+
         const updated = await tx.guestPass.update({
           where: { id: pass.id },
           data: {
             isFrozen: true,
             frozenAt: now,
           },
-          include: { passTemplate: true, usageLogs: true },
+          include: { passTemplate: true, usageLogs: true, ...PASS_DEBT_INCLUDE },
         });
 
         await tx.passUsageLog.create({
           data: {
             guestPassId: pass.id,
             guestId: pass.guestId,
+            employeeId: staffUserId,
             delta: 0,
             note: `Bérlet fagyasztva${dto.note ? `: ${dto.note.trim()}` : ''}`,
           },
@@ -651,12 +763,7 @@ export class PassesService {
 
         return this.mapPass(updated);
       } else {
-        const frozenSince = pass.frozenAt ?? now;
-        const diffMs = Math.max(0, now.getTime() - frozenSince.getTime());
-        const frozenDays = Math.max(
-          1,
-          Math.ceil(diffMs / (24 * 60 * 60 * 1000)),
-        );
+        const frozenDays = frozenDaysBetween(pass.frozenAt ?? now, now);
         const newExpiration = new Date(
           pass.expirationDate.getTime() + frozenDays * 24 * 60 * 60 * 1000,
         );
@@ -668,13 +775,14 @@ export class PassesService {
             frozenAt: null,
             expirationDate: newExpiration,
           },
-          include: { passTemplate: true, usageLogs: true },
+          include: { passTemplate: true, usageLogs: true, ...PASS_DEBT_INCLUDE },
         });
 
         await tx.passUsageLog.create({
           data: {
             guestPassId: pass.id,
             guestId: pass.guestId,
+            employeeId: staffUserId,
             delta: 0,
             note: `Fagyasztás feloldva (+${frozenDays} nap jóváírva a lejáratra)`,
           },
@@ -683,6 +791,24 @@ export class PassesService {
         return this.mapPass(updated);
       }
     });
+  }
+
+  /**
+   * A napijegy lejárata: a vásárlás napjának zárása a foglalási modul nyitvatartásából (heti
+   * nyitvatartás és az aznapi munkaszüneti/zárási felülírás), zárt napon a nap vége (TICKET-7).
+   */
+  private async dayTicketExpiry(
+    tx: Tx,
+    studioId: string,
+    soldAt: Date,
+  ): Promise<Date> {
+    const [settings, overrides] = await Promise.all([
+      loadBookingSettings(tx, studioId),
+      tx.bookingHolidayOverride.findMany({
+        where: { studioId, dayKey: toStudioDayKey(soldAt) },
+      }),
+    ]);
+    return dayTicketValidUntil(soldAt, settings, overrides);
   }
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -701,17 +827,15 @@ export class PassesService {
         usedAt: l.usedAt.toISOString(),
         reversedAt: l.reversedAt ? l.reversedAt.toISOString() : null,
         reversalReason: l.reversalReason ?? null,
+        checkInId: l.checkInId ?? null,
         note: l.note,
       }),
     );
 
-    const usedPassesCount = usageLogs.filter(
-      (u) => u.delta < 0 && !u.reversedAt,
-    ).length;
-    const calculatedRemainingPasses =
-      p.totalPasses !== null && p.totalPasses !== undefined
-        ? Math.max(0, p.totalPasses - usedPassesCount)
-        : null;
+    const calculatedRemainingPasses = computeRemainingPasses(
+      p.totalPasses,
+      usageLogs,
+    );
 
     return {
       id: p.id,
@@ -725,14 +849,21 @@ export class PassesService {
       totalPasses: p.totalPasses,
       remainingPasses: p.remainingPasses,
       calculatedRemainingPasses,
-      usedPassesCount,
+      usedPassesCount: countActiveDeductions(usageLogs),
       startDate: p.startDate.toISOString(),
       expirationDate: p.expirationDate.toISOString(),
+      validUntil: p.validUntil ? p.validUntil.toISOString() : null,
       isActive: p.isActive,
       isFrozen: p.isFrozen,
       frozenAt: p.frozenAt ? p.frozenAt.toISOString() : null,
+      cancelledAt: p.cancelledAt ? p.cancelledAt.toISOString() : null,
+      status: getPassStatus({
+        ...p,
+        remainingPasses: calculatedRemainingPasses,
+      }),
       createdAt: p.createdAt.toISOString(),
       usageLogs,
+      ...passDebtFields(p),
     };
   }
 }

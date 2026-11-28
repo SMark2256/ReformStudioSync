@@ -6,6 +6,18 @@ export enum Role {
 export enum PassType {
   OCCASION_BASED = 'OCCASION_BASED',
   TIME_BASED = 'TIME_BASED',
+  /** Napijegy (TICKET-7): egy alkalom, a vásárlás napján zárásig érvényes (`GuestPassDto.validUntil`). */
+  DAY_TICKET = 'DAY_TICKET',
+}
+
+/** Számolt bérletállapot (`getPassStatus`), ezt mutatja a felület az `isActive` jelző helyett. */
+export enum PassStatus {
+  ACTIVE = 'ACTIVE',
+  EXPIRED = 'EXPIRED',
+  DEPLETED = 'DEPLETED',
+  FROZEN = 'FROZEN',
+  NOT_STARTED = 'NOT_STARTED',
+  CANCELLED = 'CANCELLED',
 }
 
 export enum PaymentMethod {
@@ -19,12 +31,24 @@ export enum CheckInStatus {
   DENIED = 'DENIED',
   DUPLICATE_SCAN = 'DUPLICATE_SCAN',
   CANCELLED = 'CANCELLED',
+  /**
+   * Csak beolvasási válasz, nem tárolódik (a Prisma enumban nincs): a vendégnek csak kezelésre
+   * szóló bérlete van, a belépés a kezelésválasztóban, a levonással rögzül (TICKET-39).
+   */
+  TREATMENT_SELECTION_REQUIRED = 'TREATMENT_SELECTION_REQUIRED',
 }
 
 export enum GuestStatus {
   ACTIVE = 'ACTIVE',
   INACTIVE = 'INACTIVE',
   PAUSED = 'PAUSED',
+}
+
+/** A vendég neme (TICKET-42); a csak nőknek szóló szolgáltatásokhoz kell. */
+export enum Gender {
+  FEMALE = 'FEMALE',
+  MALE = 'MALE',
+  UNSPECIFIED = 'UNSPECIFIED',
 }
 
 export enum ServiceCategory {
@@ -70,9 +94,13 @@ export enum DocumentType {
   TREATMENT_CONSENT = 'TREATMENT_CONSENT',
 }
 
+/**
+ * A kimenő levél állapota (TICKET-55): várakozik a sorban (újrapróbálás alatt is), elküldve, vagy
+ * végleg hibás. A régi `DELIVERED` sorok a migrációval `SENT`-té váltak.
+ */
 export enum MessageStatus {
+  PENDING = 'PENDING',
   SENT = 'SENT',
-  DELIVERED = 'DELIVERED',
   FAILED = 'FAILED',
 }
 
@@ -83,7 +111,9 @@ export type CheckInWarningCode =
   | 'OVERDUE_DUES'
   | 'MEMBERSHIP_PAUSED'
   | 'EXPIRED_PASS'
-  | 'DEPLETED_PASS';
+  | 'DEPLETED_PASS'
+  /** Csak nőknek szóló szolgáltatás, de a vendég neme nincs megadva: a recepció pótolja (TICKET-42). */
+  | 'GENDER_MISSING';
 
 export type MonitorEventMode = 'CIRCUIT_GREETING' | 'TREATMENT_GREETING';
 

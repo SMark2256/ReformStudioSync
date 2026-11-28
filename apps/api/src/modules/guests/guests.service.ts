@@ -1,48 +1,55 @@
 import { Injectable } from '@nestjs/common';
 import {
   appError,
+  AuthUserDto,
+  canDeleteMeasurement,
+  computeRemainingPasses,
+  countActiveDeductions,
   DEFAULT_STUDIO_ID,
   DocumentStatus,
   DocumentType,
+  Gender,
   GuestDocumentDto,
+  getPassStatus,
   GuestDto,
   GuestNoteDto,
   GuestPassDto,
   GuestPhotoDto,
   GuestStatus,
+  GUEST_ARRIVALS_LIMIT,
+  getOverdueBucket,
+  getOverdueDays,
   MeasurementDto,
   MembershipDueStatus,
   MembershipStatus,
-  MessageLogDto,
-  MessageStatus,
-  OverdueBucket,
   PassType,
   PaymentMethod,
   Role,
+  toGuestArrivals,
 } from '@reform/shared';
 import { randomInt } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
+import { FinanceService } from '../finance/finance.service';
+import { EmailAutomationsService } from '../mailing/email-automations.service';
+import { MESSAGE_INCLUDE, toMessageLogDto } from '../mailing/mail-outbox.service';
+import { PASS_DEBT_INCLUDE, passDebtFields } from '../passes/pass-debt';
 import {
   CreateGuestDocumentDto,
   CreateGuestDto,
   CreateGuestNoteDto,
   CreateGuestPhotoDto,
   CreateMeasurementDto,
-  SendGuestMessageDto,
   SignGuestDocumentDto,
   UpdateGuestDto,
 } from './guests.dto';
 
-function computeOverdueBucket(days: number): OverdueBucket {
-  if (days <= 0) return OverdueBucket.NONE;
-  if (days <= 5) return OverdueBucket.DAYS_1_5;
-  if (days <= 15) return OverdueBucket.DAYS_6_15;
-  return OverdueBucket.DAYS_OVER_15;
-}
-
 @Injectable()
 export class GuestsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly finance: FinanceService,
+    private readonly automations: EmailAutomationsService,
+  ) {}
 
   private async generateUniqueBarcode(studioId: string): Promise<string> {
     for (let i = 0; i < 10; i++) {
@@ -65,11 +72,13 @@ export class GuestsService {
             include: { service: true, employee: true },
             orderBy: { usedAt: 'desc' as const },
           },
+          ...PASS_DEBT_INCLUDE,
         },
         orderBy: { expirationDate: 'asc' as const },
       },
       memberships: {
         include: {
+          service: true,
           dues: { orderBy: { dueDate: 'desc' as const } },
         },
         orderBy: { createdAt: 'desc' as const },
@@ -102,8 +111,24 @@ export class GuestsService {
         include: { author: true },
         orderBy: { createdAt: 'desc' as const },
       },
+      // Levelezési előzmények (TICKET-55): a kimenő sor legutóbbi levelei.
       messageLogs: {
-        orderBy: { sentAt: 'desc' as const },
+        include: MESSAGE_INCLUDE,
+        orderBy: { createdAt: 'desc' as const },
+        take: 50,
+      },
+      // Belépések (TICKET-40): a dupla beolvasás nem belépés.
+      checkIns: {
+        where: { status: { not: 'DUPLICATE_SCAN' as const } },
+        include: {
+          user: true,
+          guestPass: {
+            include: { passTemplate: { include: { service: true } }, service: true },
+          },
+          passUsage: { include: { service: true } },
+        },
+        orderBy: { createdAt: 'desc' as const },
+        take: GUEST_ARRIVALS_LIMIT,
       },
     };
   }
@@ -137,6 +162,7 @@ export class GuestsService {
   }
 
   async findOne(id: string, studioId = DEFAULT_STUDIO_ID): Promise<GuestDto> {
+    await this.finance.ensureDuesForGuest(id);
     const guest = await this.prisma.guest.findFirst({
       where: { id, studioId },
       include: this.getFullGuestIncludes(),
@@ -188,11 +214,17 @@ export class GuestsService {
         phone: dto.phone?.trim() || null,
         birthDate: dto.birthDate ? new Date(dto.birthDate) : null,
         nameDay: dto.nameDay?.trim() || null,
+        gender: dto.gender,
         status: dto.status ?? GuestStatus.ACTIVE,
         notes: dto.notes?.trim() || null,
+        marketingConsent: dto.marketingConsent ?? false,
+        marketingConsentAt: dto.marketingConsent ? new Date() : null,
       },
       include: this.getFullGuestIncludes(),
     });
+
+    // Üdvözlő levél (ha be van kapcsolva); hibája nem buktatja el a felvételt.
+    await this.automations.onGuestCreated(created);
 
     return this.mapGuest(created);
   }
@@ -201,6 +233,7 @@ export class GuestsService {
     id: string,
     dto: UpdateGuestDto,
     studioId = DEFAULT_STUDIO_ID,
+    staffUserId?: string,
   ): Promise<GuestDto> {
     const existing = await this.prisma.guest.findFirst({
       where: { id, studioId },
@@ -223,9 +256,20 @@ export class GuestsService {
       }
     }
 
+    // Hozzájárulás változása (TICKET-55): időponttal; az újbóli megadás a leiratkozást is törli.
+    const consentChanged =
+      dto.marketingConsent !== undefined && dto.marketingConsent !== existing.marketingConsent;
+
     const updated = await this.prisma.guest.update({
       where: { id },
       data: {
+        ...(consentChanged
+          ? {
+              marketingConsent: dto.marketingConsent,
+              marketingConsentAt: new Date(),
+              ...(dto.marketingConsent ? { unsubscribedAt: null } : {}),
+            }
+          : {}),
         ...(dto.firstName !== undefined
           ? { firstName: dto.firstName.trim() }
           : {}),
@@ -241,11 +285,25 @@ export class GuestsService {
         ...(dto.nameDay !== undefined
           ? { nameDay: dto.nameDay?.trim() || null }
           : {}),
+        ...(dto.gender !== undefined ? { gender: dto.gender } : {}),
         ...(dto.status !== undefined ? { status: dto.status } : {}),
         ...(dto.notes !== undefined ? { notes: dto.notes?.trim() || null } : {}),
       },
       include: this.getFullGuestIncludes(),
     });
+
+    if (consentChanged && staffUserId) {
+      await this.prisma.auditLog.create({
+        data: {
+          studioId,
+          userId: staffUserId,
+          action: 'GUEST_MARKETING_CONSENT',
+          entityType: 'Guest',
+          entityId: id,
+          details: `Marketing hozzájárulás: ${dto.marketingConsent ? 'megadva' : 'visszavonva'}`,
+        },
+      });
+    }
 
     return this.mapGuest(updated);
   }
@@ -269,6 +327,12 @@ export class GuestsService {
         thighCm: dto.thighCm ?? null,
         armCm: dto.armCm ?? null,
         chestCm: dto.chestCm ?? null,
+        bmi: dto.bmi ?? null,
+        skeletalMusclePct: dto.skeletalMusclePct ?? null,
+        restingMetabolismKcal: dto.restingMetabolismKcal ?? null,
+        abdomenCm: dto.abdomenCm ?? null,
+        aboveKneeCm: dto.aboveKneeCm ?? null,
+        calfCm: dto.calfCm ?? null,
         note: dto.note?.trim() || null,
       },
       include: { recordedBy: true },
@@ -287,9 +351,48 @@ export class GuestsService {
       thighCm: created.thighCm,
       armCm: created.armCm,
       chestCm: created.chestCm,
+      bmi: created.bmi,
+      skeletalMusclePct: created.skeletalMusclePct,
+      restingMetabolismKcal: created.restingMetabolismKcal,
+      abdomenCm: created.abdomenCm,
+      aboveKneeCm: created.aboveKneeCm,
+      calfCm: created.calfCm,
+      intakeSessionId: created.intakeSessionId,
       note: created.note,
+      recordedById: created.recordedById,
       recordedByName: created.recordedBy?.name ?? 'Recepció',
     };
+  }
+
+  /** Hibásan rögzített mérés törlése (TICKET-8): admin vagy a rögzítő munkatárs, naplózva. */
+  async deleteMeasurement(
+    guestId: string,
+    measurementId: string,
+    user: AuthUserDto,
+  ): Promise<{ deletedId: string }> {
+    const measurement = await this.prisma.measurement.findFirst({
+      where: { id: measurementId, guestId, guest: { studioId: user.studioId } },
+    });
+    if (!measurement) throw appError('GUEST.MEASUREMENT_NOT_FOUND');
+    if (!canDeleteMeasurement(user, measurement)) {
+      throw appError('GUEST.MEASUREMENT_DELETE_FORBIDDEN');
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.measurement.delete({ where: { id: measurement.id } });
+      await tx.auditLog.create({
+        data: {
+          studioId: user.studioId,
+          userId: user.id,
+          action: 'MEASUREMENT_DELETED',
+          entityType: 'Measurement',
+          entityId: measurement.id,
+          details: `Mérés törölve (${measurement.measuredAt.toISOString().slice(0, 10)}, vendég: ${guestId})`,
+        },
+      });
+    });
+
+    return { deletedId: measurement.id };
   }
 
   async addPhoto(
@@ -460,42 +563,6 @@ export class GuestsService {
     };
   }
 
-  async sendGuestEmailLog(
-    guestId: string,
-    dto: SendGuestMessageDto,
-  ): Promise<MessageLogDto> {
-    const guest = await this.prisma.guest.findUnique({
-      where: { id: guestId },
-    });
-    if (!guest) {
-      throw appError('GUEST.NOT_FOUND');
-    }
-
-    const created = await this.prisma.messageLog.create({
-      data: {
-        guestId,
-        recipientEmail: guest.email || 'nincs-megadva@reform.hu',
-        subject: dto.subject.trim(),
-        messageType: dto.messageType.trim(),
-        status: guest.email ? MessageStatus.DELIVERED : MessageStatus.FAILED,
-        errorDetails: guest.email
-          ? null
-          : 'A vendégnek nincs rögzített e-mail címe.',
-      },
-    });
-
-    return {
-      id: created.id,
-      guestId: created.guestId,
-      recipientEmail: created.recipientEmail,
-      subject: created.subject,
-      messageType: created.messageType,
-      status: created.status as unknown as MessageStatus,
-      sentAt: created.sentAt.toISOString(),
-      errorDetails: created.errorDetails,
-    };
-  }
-
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   private mapGuest(g: any): GuestDto {
     const now = new Date();
@@ -523,17 +590,14 @@ export class GuestsService {
         usedAt: l.usedAt.toISOString(),
         reversedAt: l.reversedAt ? l.reversedAt.toISOString() : null,
         reversalReason: l.reversalReason ?? null,
+        checkInId: l.checkInId ?? null,
         note: l.note,
       }));
 
-      const usedPassesCount = usageLogs.filter(
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (u: any) => u.delta < 0 && !u.reversedAt,
-      ).length;
-      const calculatedRemainingPasses =
-        p.totalPasses !== null && p.totalPasses !== undefined
-          ? Math.max(0, p.totalPasses - usedPassesCount)
-          : null;
+      const calculatedRemainingPasses = computeRemainingPasses(
+        p.totalPasses,
+        usageLogs,
+      );
 
       return {
         id: p.id,
@@ -548,14 +612,22 @@ export class GuestsService {
         totalPasses: p.totalPasses,
         remainingPasses: p.remainingPasses,
         calculatedRemainingPasses,
-        usedPassesCount,
+        usedPassesCount: countActiveDeductions(usageLogs),
         startDate: p.startDate.toISOString(),
         expirationDate: p.expirationDate.toISOString(),
+        validUntil: p.validUntil?.toISOString() ?? null,
         isActive: p.isActive,
         isFrozen: p.isFrozen,
         frozenAt: p.frozenAt ? p.frozenAt.toISOString() : null,
+        cancelledAt: p.cancelledAt ? p.cancelledAt.toISOString() : null,
+        status: getPassStatus(
+          { ...p, remainingPasses: calculatedRemainingPasses },
+          now,
+        ),
         createdAt: p.createdAt.toISOString(),
         usageLogs,
+        // Hátralék (TICKET-14): a szerver számolja, a felület csak megjeleníti.
+        ...passDebtFields(p),
       };
     });
 
@@ -563,7 +635,7 @@ export class GuestsService {
       .flatMap((p) =>
         (p.usageLogs ?? []).map((u) => ({
           ...u,
-          remainingAfter: p.remainingPasses,
+          remainingAfter: p.calculatedRemainingPasses,
         })),
       )
       .filter((u) => u.delta < 0)
@@ -581,6 +653,7 @@ export class GuestsService {
       phone: g.phone,
       birthDate: g.birthDate ? g.birthDate.toISOString().slice(0, 10) : null,
       nameDay: g.nameDay ?? null,
+      gender: (g.gender as Gender) ?? Gender.UNSPECIFIED,
       status: (g.status as GuestStatus) ?? GuestStatus.ACTIVE,
       notes: g.notes,
       isActive: g.isActive,
@@ -588,6 +661,24 @@ export class GuestsService {
       updatedAt: g.updatedAt.toISOString(),
       passes,
       treatmentHistory,
+      arrivals: toGuestArrivals(
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (g.checkIns ?? []).map((c: any) => ({
+          id: c.id,
+          createdAt: c.createdAt,
+          visitType: c.visitType,
+          status: c.status,
+          reason: c.reason ?? null,
+          guestPassId: c.guestPassId ?? null,
+          passName: c.guestPass?.passTemplate?.name ?? null,
+          usageServiceName: c.passUsage?.service?.name ?? null,
+          passServiceName:
+            c.guestPass?.service?.name ??
+            c.guestPass?.passTemplate?.service?.name ??
+            null,
+          staffName: c.user?.name ?? null,
+        })),
+      ),
       memberships: (g.memberships ?? []).map(
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         (m: any) => ({
@@ -595,24 +686,22 @@ export class GuestsService {
           studioId: m.studioId,
           guestId: m.guestId,
           guestName: guestFullName,
+          serviceId: m.serviceId ?? null,
+          serviceName: m.service?.name ?? null,
           monthlyFeeHuf: m.monthlyFeeHuf,
           startDate: m.startDate.toISOString(),
           dueDay: m.dueDay,
           status: m.status as MembershipStatus,
           pausedAt: m.pausedAt ? m.pausedAt.toISOString() : null,
           terminatedAt: m.terminatedAt ? m.terminatedAt.toISOString() : null,
+          resumedAt: m.resumedAt ? m.resumedAt.toISOString() : null,
           createdAt: m.createdAt.toISOString(),
           dues: (m.dues ?? []).map(
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             (d: any) => {
               const remainingHuf = Math.max(0, d.amountHuf - d.paidAmountHuf);
               const overdueDays =
-                remainingHuf > 0 && d.dueDate < now
-                  ? Math.ceil(
-                      (now.getTime() - d.dueDate.getTime()) /
-                        (24 * 60 * 60 * 1000),
-                    )
-                  : 0;
+                remainingHuf > 0 ? getOverdueDays(d.dueDate, now) : 0;
               return {
                 id: d.id,
                 membershipId: d.membershipId,
@@ -625,7 +714,7 @@ export class GuestsService {
                 remainingHuf,
                 status: d.status as MembershipDueStatus,
                 overdueDays,
-                overdueBucket: computeOverdueBucket(overdueDays),
+                overdueBucket: getOverdueBucket(overdueDays),
                 createdAt: d.createdAt.toISOString(),
               };
             },
@@ -665,7 +754,15 @@ export class GuestsService {
           thighCm: ms.thighCm,
           armCm: ms.armCm,
           chestCm: ms.chestCm,
+          bmi: ms.bmi ?? null,
+          skeletalMusclePct: ms.skeletalMusclePct ?? null,
+          restingMetabolismKcal: ms.restingMetabolismKcal ?? null,
+          abdomenCm: ms.abdomenCm ?? null,
+          aboveKneeCm: ms.aboveKneeCm ?? null,
+          calfCm: ms.calfCm ?? null,
+          intakeSessionId: ms.intakeSessionId ?? null,
           note: ms.note,
+          recordedById: ms.recordedById ?? null,
           recordedByName: ms.recordedBy?.name ?? 'Recepciós Munkatárs',
         }),
       ),
@@ -684,6 +781,7 @@ export class GuestsService {
           width: ph.width,
           height: ph.height,
           visibilityRole: ph.visibilityRole as Role,
+          purpose: ph.purpose ?? 'PROGRESS',
           note: ph.note,
         }),
       ),
@@ -714,20 +812,10 @@ export class GuestsService {
           createdAt: nt.createdAt.toISOString(),
         }),
       ),
-      messageLogs: (g.messageLogs ?? []).map(
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (ml: any) => ({
-          id: ml.id,
-          guestId: ml.guestId,
-          guestName: guestFullName,
-          recipientEmail: ml.recipientEmail,
-          subject: ml.subject,
-          messageType: ml.messageType,
-          status: ml.status as MessageStatus,
-          sentAt: ml.sentAt.toISOString(),
-          errorDetails: ml.errorDetails,
-        }),
-      ),
+      messageLogs: (g.messageLogs ?? []).map(toMessageLogDto),
+      marketingConsent: g.marketingConsent ?? false,
+      marketingConsentAt: g.marketingConsentAt ? g.marketingConsentAt.toISOString() : null,
+      unsubscribedAt: g.unsubscribedAt ? g.unsubscribedAt.toISOString() : null,
     };
   }
 }

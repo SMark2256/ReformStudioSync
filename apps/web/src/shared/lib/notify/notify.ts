@@ -2,6 +2,7 @@ import {
   CheckInResultPayload,
   CheckInStatus,
   DUPLICATE_SCAN_COOLDOWN_SECONDS,
+  greetingForCheckIn,
 } from '@reform/shared';
 import { toast } from 'sonner';
 import { soundFeedback } from '../sound';
@@ -13,8 +14,10 @@ export interface CheckInToastCallbacks {
 }
 
 export const notify = {
-  success(title: string, description?: string) {
+  /** `id` megadásakor az azonos azonosítójú toast frissül, nem halmozódik. */
+  success(title: string, description?: string, options?: { id?: string }) {
     toast.success(title, {
+      id: options?.id,
       description,
       duration: 4000,
     });
@@ -28,9 +31,11 @@ export const notify = {
     });
   },
 
-  error(title: string, description?: string) {
+  /** `id` megadásakor az azonos azonosítójú toast frissül, nem halmozódik. */
+  error(title: string, description?: string, options?: { id?: string }) {
     soundFeedback.playError();
     toast.error(title, {
+      id: options?.id,
       description,
       duration: 6500,
     });
@@ -47,6 +52,18 @@ export const notify = {
     payload: CheckInResultPayload,
     callbacks?: CheckInToastCallbacks,
   ) {
+    // Alkalmas bérlet (TICKET-39): nincs belépés, a kezelésválasztó ablak nyílik meg.
+    if (payload.status === CheckInStatus.TREATMENT_SELECTION_REQUIRED) {
+      soundFeedback.playWarning();
+      toast.info(`Kezelésválasztás: ${payload.guestName}`, {
+        description:
+          payload.reason ??
+          'Alkalmas bérlet: a belépés a kezelés kiválasztásával és az alkalom levonásával rögzül.',
+        duration: 5500,
+      });
+      return;
+    }
+
     if (payload.status === CheckInStatus.SUCCESS) {
       const hasWarnings = payload.warnings && payload.warnings.length > 0;
       if (hasWarnings) {
@@ -56,6 +73,8 @@ export const notify = {
       }
 
       const isCircuit = payload.mode === 'CIRCUIT_GREETING';
+      // A szolgáltatás neve a közös üdvözlés-térképből (TICKET-43), pl. „Női Köredzés”, „Kozmetika”.
+      const { kind } = greetingForCheckIn(payload);
       const remainingText = isCircuit
         ? 'Köredzés érkezés (0 levonás)'
         : payload.remainingPasses === 'Korlátlan'
@@ -85,6 +104,12 @@ export const notify = {
         );
       }
 
+      if (payload.warnings?.includes('GENDER_MISSING')) {
+        warningMessages.push(
+          'A vendég neme nincs megadva: pótold az adatlapon (női köredzés)!',
+        );
+      }
+
       const description = [
         payload.serviceName
           ? `${payload.serviceName} • ${remainingText}`
@@ -110,8 +135,8 @@ export const notify = {
       } else {
         toast.success(
           isCircuit
-            ? `Köredzés érkezés: ${payload.guestName}`
-            : `Kezelés levonva: ${payload.guestName}`,
+            ? `${kind} érkezés: ${payload.guestName}`
+            : `${kind} levonva: ${payload.guestName}`,
           {
             description,
             duration: 5500,

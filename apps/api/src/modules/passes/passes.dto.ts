@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { PassType, PaymentMethod, ServiceCategory } from '@reform/shared';
+import { CheckInOverrideDto } from '../check-ins/check-ins.dto';
 import {
   IsBoolean,
   IsDateString,
@@ -31,6 +32,14 @@ export class CreateServiceDto {
   @IsInt()
   @Min(0)
   priceHuf: number;
+
+  @ApiPropertyOptional({
+    default: false,
+    description: 'Csak nőknek szól (pl. női köredzés): férfi vendégnek nem adható el.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  womenOnly?: boolean;
 }
 
 export class CreatePassTemplateDto {
@@ -119,6 +128,15 @@ export class SellPassDto {
   @Min(0)
   customAmount?: number;
 
+  @ApiPropertyOptional({
+    description:
+      'Részletfizetés (TICKET-14): most fizetett összeg. Hiányában a teljes ár; a különbség a bérlet hátraléka.',
+  })
+  @IsOptional()
+  @IsNumber()
+  @Min(1, { message: 'A most fizetett összeg legalább 1 Ft legyen.' })
+  paidAmount?: number;
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
@@ -144,7 +162,7 @@ export class ToggleFreezePassDto {
   note?: string;
 }
 
-export class DeductPassUsageDto {
+export class DeductPassUsageDto extends CheckInOverrideDto {
   @ApiProperty({ description: 'Vendég azonosítója' })
   @IsString()
   @IsNotEmpty()

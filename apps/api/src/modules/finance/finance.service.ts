@@ -1,9 +1,16 @@
 import { Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import {
   appError,
   DailyFinanceSummaryDto,
   DEFAULT_STUDIO_ID,
   EXPIRING_SOON_THRESHOLD_DAYS,
+  getMembershipDueSchedule,
+  getMembershipStatusTimestamps,
+  getMissingDues,
+  getOverdueBucket,
+  getOverdueDays,
+  isDueRemovableOnStop,
   MembershipDto,
   MembershipDueDto,
   MembershipDueStatus,
@@ -13,17 +20,14 @@ import {
   OverdueSummaryItemDto,
   PaymentDto,
   PaymentMethod,
+  pickCircuitMembershipService,
   RecordPaymentRequestDto,
+  stopsBilling,
   TodayDashboardDto,
+  womenOnlyAccess,
 } from '@reform/shared';
 import { PrismaService } from '../../prisma/prisma.service';
-
-export function calculateOverdueBucket(overdueDays: number): OverdueBucket {
-  if (overdueDays <= 0) return OverdueBucket.NONE;
-  if (overdueDays <= 5) return OverdueBucket.DAYS_1_5;
-  if (overdueDays <= 15) return OverdueBucket.DAYS_6_15;
-  return OverdueBucket.DAYS_OVER_15;
-}
+import { refreshPassDebtSince } from '../passes/pass-debt';
 
 @Injectable()
 export class FinanceService {
@@ -200,6 +204,15 @@ export class FinanceService {
         }
       }
 
+      // Bérlethez rendelt befizetés csak a vendég saját bérletéhez mehet (a hátralékát csökkenti).
+      if (dto.passId) {
+        const pass = await tx.guestPass.findFirst({
+          where: { id: dto.passId, guestId: guest.id, studioId },
+          select: { id: true },
+        });
+        if (!pass) throw appError('PASS.NOT_FOUND');
+      }
+
       const payment = await tx.payment.create({
         data: {
           studioId,
@@ -226,6 +239,9 @@ export class FinanceService {
             amountHuf: Math.round(dto.amountHuf),
           },
         });
+      }
+      if (dto.passId) {
+        await refreshPassDebtSince(tx, dto.passId, new Date());
       }
 
       return {
@@ -286,20 +302,44 @@ export class FinanceService {
         },
       });
 
+      // Csak a bérlet eladásához tartozó (legkorábbi) befizetés sztornója zárja le a bérletet;
+      // egy későbbi részlet sztornója nem (a hátralékot a TICKET-14 kezeli).
       if (payment.guestPassId) {
-        await tx.guestPass.update({
-          where: { id: payment.guestPassId },
-          data: { isActive: false },
+        const salePayment = await tx.payment.findFirst({
+          where: { guestPassId: payment.guestPassId },
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+          select: { id: true },
         });
+        const isSalePayment = salePayment?.id === payment.id;
+
+        if (isSalePayment) {
+          await tx.guestPass.update({
+            where: { id: payment.guestPassId },
+            data: { isActive: false, cancelledAt: new Date() },
+          });
+        }
 
         await tx.passUsageLog.create({
           data: {
             guestPassId: payment.guestPassId,
             guestId: payment.guestId,
+            employeeId: staffUserId ?? null,
             delta: 0,
-            note: `Fizetés és bérlet sztornózva${reason ? `: ${reason}` : ''}`,
+            note: `${isSalePayment ? 'Fizetés és bérlet sztornózva' : 'Részletfizetés sztornózva (a bérlet érvényes marad)'}${reason ? `: ${reason}` : ''}`,
           },
         });
+      }
+
+      // A sztornózott részlet már nem csökkenti a hátralékot (TICKET-14), a sztornózott eladásé
+      // megszűnik. Az allokáció bérlete is számít, ha eltér a befizetés `guestPassId`-jétől.
+      const debtPassIds = new Set(
+        (payment.allocations ?? [])
+          .map((a) => a.passId)
+          .filter((id): id is string => !!id),
+      );
+      if (payment.guestPassId) debtPassIds.add(payment.guestPassId);
+      for (const passId of debtPassIds) {
+        await refreshPassDebtSince(tx, passId, new Date());
       }
 
       // Ha havi tagdíjhoz volt rendelve, visszavonjuk a befizetett összeget az esedékességről
@@ -362,36 +402,69 @@ export class FinanceService {
   async createMembership(
     dto: {
       guestId: string;
+      serviceId?: string;
       monthlyFeeHuf: number;
       startDate?: string;
       dueDay?: number;
     },
     studioId = DEFAULT_STUDIO_ID,
   ): Promise<MembershipDto> {
+    const guest = await this.prisma.guest.findFirst({
+      where: { id: dto.guestId, studioId },
+    });
+    if (!guest) throw appError('GUEST.NOT_FOUND');
+
+    // A havi tagság a köredzés szolgáltatáshoz kötődik (TICKET-42), így a csak nőknek szóló
+    // korlátozás rá is vonatkozik: férfi vendégnek nem adható el.
+    const service = dto.serviceId
+      ? await this.prisma.service.findFirst({
+          where: { id: dto.serviceId, studioId },
+        })
+      : pickCircuitMembershipService(
+          await this.prisma.service.findMany({
+            where: { studioId, category: 'CIRCUIT' },
+          }),
+        );
+    if (dto.serviceId && !service) {
+      throw appError('COMMON.NOT_FOUND', {
+        message: 'A tagsághoz kiválasztott szolgáltatás nem található.',
+      });
+    }
+    if (womenOnlyAccess(guest.gender, service?.womenOnly) === 'DENIED') {
+      throw appError('PASS.WOMEN_ONLY', {
+        message:
+          'A köredzés tagság csak nőknek szól, férfi vendégnek nem adható el.',
+      });
+    }
+
     const start = dto.startDate ? new Date(dto.startDate) : new Date();
     const dueDay = dto.dueDay ?? 10;
-    const period = start.toISOString().slice(0, 7);
-    const dueDate = new Date(start.getFullYear(), start.getMonth(), dueDay);
+    const schedule = getMembershipDueSchedule(
+      { startDate: start, dueDay, status: MembershipStatus.ACTIVE },
+      new Date(),
+    );
 
+    // Egyetlen nested create: a tagság és az esedékes hónapok atomikusan jönnek létre.
     const created = await this.prisma.membership.create({
       data: {
         studioId,
         guestId: dto.guestId,
+        serviceId: service?.id ?? null,
         monthlyFeeHuf: dto.monthlyFeeHuf,
         startDate: start,
         dueDay,
         status: 'ACTIVE',
         dues: {
-          create: {
+          create: schedule.map(({ period, dueDate }) => ({
             period,
             dueDate,
             amountHuf: dto.monthlyFeeHuf,
             paidAmountHuf: 0,
-            status: 'PENDING',
-          },
+            status: MembershipDueStatus.PENDING,
+          })),
         },
       },
-      include: { dues: true, guest: true },
+      include: { dues: true, guest: true, service: true },
     });
 
     return this.mapMembership(created);
@@ -402,29 +475,125 @@ export class FinanceService {
     dto: { status: MembershipStatus; monthlyFeeHuf?: number; dueDay?: number },
     studioId = DEFAULT_STUDIO_ID,
   ): Promise<MembershipDto> {
-    const existing = await this.prisma.membership.findFirst({
-      where: { id: membershipId, studioId },
-    });
-    if (!existing) {
-      throw appError('MEMBERSHIP.NOT_FOUND');
-    }
-
     const now = new Date();
-    const updated = await this.prisma.membership.update({
-      where: { id: membershipId },
-      data: {
-        status: dto.status,
-        ...(dto.monthlyFeeHuf !== undefined
-          ? { monthlyFeeHuf: dto.monthlyFeeHuf }
-          : {}),
-        ...(dto.dueDay !== undefined ? { dueDay: dto.dueDay } : {}),
-        pausedAt: dto.status === MembershipStatus.PAUSED ? now : null,
-        terminatedAt: dto.status === MembershipStatus.TERMINATED ? now : null,
-      },
-      include: { dues: true, guest: true },
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const existing = await tx.membership.findFirst({
+        where: { id: membershipId, studioId },
+      });
+      if (!existing) {
+        throw appError('MEMBERSHIP.NOT_FOUND');
+      }
+
+      // A váltás előtti állapot szerint esedékes hónapok rögzítése, mert
+      // újraaktiválás után a számlázás már csak a `resumedAt`-tól folytatódik.
+      await this.fillMissingDues(tx, { id: existing.id }, now);
+
+      const previousStatus = existing.status as MembershipStatus;
+      await tx.membership.update({
+        where: { id: membershipId },
+        data: {
+          status: dto.status,
+          ...(dto.monthlyFeeHuf !== undefined
+            ? { monthlyFeeHuf: dto.monthlyFeeHuf }
+            : {}),
+          ...(dto.dueDay !== undefined ? { dueDay: dto.dueDay } : {}),
+          ...getMembershipStatusTimestamps(
+            { ...existing, status: previousStatus },
+            dto.status,
+            now,
+          ),
+        },
+      });
+
+      // Szünet / megszűnés: a hónap elején előre létrehozott, de a leállás
+      // napja után esedékes, érintetlen tagdíj törlése.
+      if (stopsBilling(previousStatus, dto.status)) {
+        const candidates = await tx.membershipDue.findMany({
+          where: { membershipId, allocations: { none: {} } },
+          select: { id: true, status: true, paidAmountHuf: true, dueDate: true },
+        });
+        const ids = candidates
+          .filter((d) => isDueRemovableOnStop(d, now))
+          .map((d) => d.id);
+        if (ids.length > 0) {
+          await tx.membershipDue.deleteMany({ where: { id: { in: ids } } });
+        }
+      }
+
+      return tx.membership.findUniqueOrThrow({
+        where: { id: membershipId },
+        include: { dues: true, guest: true, service: true },
+      });
     });
 
     return this.mapMembership(updated);
+  }
+
+  /**
+   * Hiányzó havi esedékességek idempotens pótlása a stúdió összes tagságára.
+   * Ismételt futásra sem duplikál (`@@unique([membershipId, period])`).
+   * @returns a létrehozott esedékességek száma
+   */
+  async ensureDuesUpTo(
+    now: Date = new Date(),
+    studioId = DEFAULT_STUDIO_ID,
+  ): Promise<number> {
+    return this.prisma.$transaction((tx) =>
+      this.fillMissingDues(tx, { studioId }, now),
+    );
+  }
+
+  /**
+   * Egy vendég tagságainak esedékesség-pótlása (pl. beléptetés előtt).
+   * Ha `tx` meg van adva, a hívó tranzakciójában fut.
+   * @returns a létrehozott esedékességek száma
+   */
+  async ensureDuesForGuest(
+    guestId: string,
+    now: Date = new Date(),
+    tx?: Prisma.TransactionClient,
+  ): Promise<number> {
+    if (tx) return this.fillMissingDues(tx, { guestId }, now);
+    return this.prisma.$transaction((t) =>
+      this.fillMissingDues(t, { guestId }, now),
+    );
+  }
+
+  private async fillMissingDues(
+    tx: Prisma.TransactionClient,
+    where: Prisma.MembershipWhereInput,
+    now: Date,
+  ): Promise<number> {
+    const memberships = await tx.membership.findMany({
+      where,
+      include: { dues: { select: { period: true } } },
+    });
+
+    const data: Prisma.MembershipDueCreateManyInput[] = [];
+    for (const m of memberships) {
+      const missing = getMissingDues(
+        { ...m, status: m.status as MembershipStatus },
+        m.dues.map((d) => d.period),
+        now,
+      );
+      for (const { period, dueDate } of missing) {
+        data.push({
+          membershipId: m.id,
+          period,
+          dueDate,
+          amountHuf: m.monthlyFeeHuf,
+          paidAmountHuf: 0,
+          status: MembershipDueStatus.PENDING,
+        });
+      }
+    }
+    if (data.length === 0) return 0;
+
+    const { count } = await tx.membershipDue.createMany({
+      data,
+      skipDuplicates: true,
+    });
+    return count;
   }
 
   async addMembershipDue(
@@ -462,6 +631,7 @@ export class FinanceService {
     studioId = DEFAULT_STUDIO_ID,
   ): Promise<OverdueReportDto> {
     const now = new Date();
+    await this.ensureDuesUpTo(now, studioId);
     const memberships = await this.prisma.membership.findMany({
       where: { studioId },
       include: {
@@ -488,12 +658,10 @@ export class FinanceService {
         const remainingHuf = Math.max(0, d.amountHuf - d.paidAmountHuf);
         if (remainingHuf <= 0) continue;
 
-        const diffDays = Math.ceil(
-          (now.getTime() - d.dueDate.getTime()) / (24 * 60 * 60 * 1000),
-        );
+        const diffDays = getOverdueDays(d.dueDate, now);
         if (diffDays <= 0) continue;
 
-        const bucket = calculateOverdueBucket(diffDays);
+        const bucket = getOverdueBucket(diffDays);
         const item: OverdueSummaryItemDto = {
           dueId: d.id,
           membershipId: m.id,
@@ -694,12 +862,7 @@ export class FinanceService {
   private mapMembershipDue(d: any, guestId: string): MembershipDueDto {
     const now = new Date();
     const remainingHuf = Math.max(0, d.amountHuf - d.paidAmountHuf);
-    const overdueDays =
-      remainingHuf > 0 && d.dueDate < now
-        ? Math.ceil(
-            (now.getTime() - d.dueDate.getTime()) / (24 * 60 * 60 * 1000),
-          )
-        : 0;
+    const overdueDays = remainingHuf > 0 ? getOverdueDays(d.dueDate, now) : 0;
     return {
       id: d.id,
       membershipId: d.membershipId,
@@ -711,7 +874,7 @@ export class FinanceService {
       remainingHuf,
       status: d.status as MembershipDueStatus,
       overdueDays,
-      overdueBucket: calculateOverdueBucket(overdueDays),
+      overdueBucket: getOverdueBucket(overdueDays),
       createdAt: d.createdAt.toISOString(),
     };
   }
@@ -723,12 +886,15 @@ export class FinanceService {
       studioId: m.studioId,
       guestId: m.guestId,
       guestName: m.guest ? `${m.guest.lastName} ${m.guest.firstName}` : undefined,
+      serviceId: m.serviceId ?? null,
+      serviceName: m.service?.name ?? null,
       monthlyFeeHuf: m.monthlyFeeHuf,
       startDate: m.startDate.toISOString(),
       dueDay: m.dueDay,
       status: m.status as MembershipStatus,
       pausedAt: m.pausedAt ? m.pausedAt.toISOString() : null,
       terminatedAt: m.terminatedAt ? m.terminatedAt.toISOString() : null,
+      resumedAt: m.resumedAt ? m.resumedAt.toISOString() : null,
       createdAt: m.createdAt.toISOString(),
       dues: (m.dues ?? []).map(
         // eslint-disable-next-line @typescript-eslint/no-explicit-any

@@ -10,20 +10,18 @@ import {
   AuthUserDto,
   DEFAULT_STUDIO_ID,
   DisplayDeviceDto,
+  DisplayDeviceKind,
   DisplayDeviceStatus,
-  LoginResponseDto,
   MonitorTestPingPayload,
   PairDisplayResponseDto,
   Role,
 } from '@reform/shared';
-import * as bcrypt from 'bcryptjs';
 import { randomBytes, randomInt } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MonitorGateway } from '../monitor/monitor.gateway';
 import {
   CreateStaffUserDto,
   InitDisplayPairingDto,
-  LoginDto,
   SendMonitorTestSignalDto,
   UnpairSelfDeviceDto,
   UpdateDisplayDeviceDto,
@@ -45,6 +43,7 @@ export class AuthService {
   private toDisplayDeviceDto(device: {
     id: string;
     name: string;
+    kind?: DisplayDeviceKind;
     pairingCode: string | null;
     pairingExpiresAt?: Date | null;
     pairedAt?: Date | null;
@@ -70,6 +69,7 @@ export class AuthService {
     return {
       id: device.id,
       name: device.name,
+      kind: device.kind ?? 'MONITOR',
       status,
       pairingCode: device.pairingCode,
       pairingExpiresAt: device.pairingExpiresAt
@@ -111,42 +111,6 @@ export class AuthService {
     }
   }
 
-  async login(dto: LoginDto): Promise<LoginResponseDto> {
-    const user = await this.prisma.user.findUnique({
-      where: { email: dto.email.trim().toLowerCase() },
-    });
-
-    if (!user || !user.isActive) {
-      throw appError('AUTH.INVALID_CREDENTIALS');
-    }
-
-    const valid = await bcrypt.compare(dto.password, user.passwordHash);
-    if (!valid) {
-      throw appError('AUTH.INVALID_CREDENTIALS');
-    }
-
-    const authUser: AuthUserDto = {
-      id: user.id,
-      studioId: user.studioId,
-      email: user.email,
-      name: user.name,
-      role: user.role as unknown as Role,
-    };
-
-    const accessToken = await this.jwtService.signAsync({
-      sub: authUser.id,
-      email: authUser.email,
-      studioId: authUser.studioId,
-      role: authUser.role,
-      name: authUser.name,
-    });
-
-    return {
-      accessToken,
-      user: authUser,
-    };
-  }
-
   async listStaffUsers(studioId = DEFAULT_STUDIO_ID) {
     const users = await this.prisma.user.findMany({
       where: { studioId },
@@ -173,13 +137,12 @@ export class AuthService {
       throw appError('AUTH.STAFF_EMAIL_TAKEN');
     }
 
-    const passwordHash = await bcrypt.hash(dto.password, 10);
+    // Jelszó nincs (TICKET-35): a munkatárs az e-mailben kapott kóddal lép be.
     const created = await this.prisma.user.create({
       data: {
         studioId,
         email,
         name: dto.name.trim(),
-        passwordHash,
         role: dto.role ?? Role.RECEPTIONIST,
       },
     });
@@ -207,6 +170,7 @@ export class AuthService {
       data: {
         studioId,
         name: dto.name.trim(),
+        kind: dto.kind ?? 'MONITOR',
         pairingCode,
         pairingExpiresAt,
         pairedAt: null,
@@ -297,14 +261,11 @@ export class AuthService {
       },
     });
 
-    this.monitorGateway?.emitDeviceRevoked(
-      {
-        deviceId: existing.id,
-        reason: 'A recepció új párosító kódot kért ehhez a kijelzőhöz.',
-        timestamp: new Date().toISOString(),
-      },
-      studioId,
-    );
+    this.monitorGateway?.disconnectDevice({
+      deviceId: existing.id,
+      reason: 'A recepció új párosító kódot kért ehhez a kijelzőhöz.',
+      timestamp: new Date().toISOString(),
+    });
 
     return this.toDisplayDeviceDto(updated);
   }
@@ -350,14 +311,11 @@ export class AuthService {
       where: { id: existing.id },
     });
 
-    this.monitorGateway?.emitDeviceRevoked(
-      {
-        deviceId: existing.id,
-        reason: 'A kijelző párosítása törlésre került a recepcióról.',
-        timestamp: new Date().toISOString(),
-      },
-      studioId,
-    );
+    this.monitorGateway?.disconnectDevice({
+      deviceId: existing.id,
+      reason: 'A kijelző párosítása törlésre került a recepcióról.',
+      timestamp: new Date().toISOString(),
+    });
 
     return { deletedId: existing.id };
   }
@@ -377,14 +335,11 @@ export class AuthService {
       where: { id: device.id },
     });
 
-    this.monitorGateway?.emitDeviceRevoked(
-      {
-        deviceId: device.id,
-        reason: 'A kijelző párosítását megszakították az eszközről.',
-        timestamp: new Date().toISOString(),
-      },
-      device.studioId,
-    );
+    this.monitorGateway?.disconnectDevice({
+      deviceId: device.id,
+      reason: 'A kijelző párosítását megszakították az eszközről.',
+      timestamp: new Date().toISOString(),
+    });
 
     return { unpairedId: device.id };
   }
@@ -458,6 +413,8 @@ export class AuthService {
     type: 'STAFF' | 'DEVICE';
     name: string;
     deviceId?: string;
+    /** Eszköztokennél: Vendégmonitor vagy vendégfelvételi tablet (TICKET-56). */
+    deviceKind?: DisplayDeviceKind;
   }> {
     try {
       const payload = await this.jwtService.verifyAsync(token);
@@ -475,19 +432,25 @@ export class AuthService {
         throw appError('AUTH.DEVICE_TOKEN_INVALID');
       }
 
-      await this.prisma.displayDevice.update({
-        where: { id: device.id },
+      // A lekérdezés óta törölt vagy új tokent kapott eszköznél 0 sor frissül
+      // (az `update` itt P2025-öt dobna, és a kliens COMMON.INTERNAL-t kapna).
+      const { count } = await this.prisma.displayDevice.updateMany({
+        where: { id: device.id, deviceToken: token },
         data: {
           lastSeenAt: new Date(),
           lastActivityType: 'Kapcsolódva a szinkron-csatornára',
         },
       });
+      if (count === 0) {
+        throw appError('AUTH.DEVICE_TOKEN_INVALID');
+      }
 
       return {
         studioId: device.studioId,
         type: 'DEVICE',
         name: device.name,
         deviceId: device.id,
+        deviceKind: device.kind ?? 'MONITOR',
       };
     }
   }

@@ -1,17 +1,52 @@
-import { GuestDto, PassType, ServiceDto } from '@reform/shared';
 import {
-  AlertTriangle,
-  CheckCircle2,
-  Search,
-  Sparkles,
-  Ticket,
-  X,
-} from 'lucide-react';
-import React, { useEffect, useState } from 'react';
+  greetingFor,
+  GuestDto,
+  isOccasionPassType,
+  passCoversService,
+  PassStatus,
+  PassType,
+  ServiceDto,
+  womenOnlyAccess,
+} from '@reform/shared';
+import React, { useEffect, useId, useState } from 'react';
+import {
+  formatPassExpiry,
+  GuestPicker,
+  withSelectableGuest,
+} from '@/entities/guest';
+import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
+  Badge,
+  Button,
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  Input,
+  Label,
+} from '@/shared/ui';
+
+// Választható elem (kezelés, bérlet): `secondary` gomb, a kijelölt `aria-pressed`, halvány
+// kiemelő háttérrel. A levonás csak a `primary` gombbal történik.
+const optionClassName =
+  'h-auto whitespace-normal coarse:h-auto coarse:min-h-11 aria-pressed:border-primary aria-pressed:bg-primary-soft';
+
+const blockTitleClassName = 'mb-2 text-xs font-semibold text-muted-foreground';
 
 interface DeductTreatmentModalProps {
   isOpen: boolean;
   initialGuest: GuestDto | null;
+  /** Előre kijelölt kezelés (pl. beolvasás után, ha csak egy jöhet szóba). */
+  initialServiceId?: string | null;
+  /** Előre kijelölt bérlet (pl. beolvasás után, ha csak egy jöhet szóba). */
+  initialPassId?: string | null;
+  /** Tájékoztató az ablak tetején (pl. miért nyílt meg a beolvasás után). */
+  notice?: string;
   guests: GuestDto[];
   services: ServiceDto[];
   isSubmitting?: boolean;
@@ -29,6 +64,9 @@ interface DeductTreatmentModalProps {
 export const DeductTreatmentModal: React.FC<DeductTreatmentModalProps> = ({
   isOpen,
   initialGuest,
+  initialServiceId,
+  initialPassId,
+  notice,
   guests,
   services,
   isSubmitting = false,
@@ -36,11 +74,12 @@ export const DeductTreatmentModal: React.FC<DeductTreatmentModalProps> = ({
   onConfirmDeduct,
   onOpenSellPass,
 }) => {
-  const [guestSearch, setGuestSearch] = useState('');
+  const fieldId = useId();
   const [selectedGuestId, setSelectedGuestId] = useState<string>('');
   const [selectedServiceId, setSelectedServiceId] = useState<string>('');
   const [selectedPassId, setSelectedPassId] = useState<string>('');
   const [note, setNote] = useState<string>('');
+  const [showErrors, setShowErrors] = useState(false);
 
   const treatmentServices = services.filter((s) => s.isActive);
 
@@ -48,54 +87,69 @@ export const DeductTreatmentModal: React.FC<DeductTreatmentModalProps> = ({
     if (!isOpen) return;
     const g = initialGuest ?? guests[0] ?? null;
     setSelectedGuestId(g?.id ?? '');
-    setGuestSearch('');
     setNote('');
+    setShowErrors(false);
 
     const defaultService =
+      treatmentServices.find((s) => s.id === initialServiceId) ??
       treatmentServices.find((s) => s.name.toLowerCase().includes('hypoxi')) ??
       treatmentServices[0];
     setSelectedServiceId(defaultService?.id ?? '');
-  }, [isOpen, initialGuest]);
+  }, [isOpen, initialGuest, initialServiceId]);
 
-  const selectedGuest = guests.find((g) => g.id === selectedGuestId) ?? null;
+  const guestOptions = withSelectableGuest(guests, initialGuest);
+  const selectedGuest =
+    guestOptions.find((g) => g.id === selectedGuestId) ?? null;
 
-  const activePasses = (selectedGuest?.passes ?? []).filter((p) => {
-    if (!p.isActive || p.isFrozen) return false;
-    if (new Date(p.expirationDate) < new Date()) return false;
-    if (p.type === PassType.TIME_BASED) return true;
-    return (p.remainingPasses ?? 0) > 0;
-  });
+  // Csak nőknek szóló kezelés és ilyen szolgáltatáshoz kötött bérlet férfi vendéggel nem választható
+  // (TICKET-42, a szerver is ellenőrzi).
+  const isWomenOnly = (serviceId: string | null | undefined) =>
+    !!services.find((s) => s.id === serviceId)?.womenOnly;
+  const isBlocked = (serviceId: string | null | undefined) =>
+    womenOnlyAccess(selectedGuest?.gender, isWomenOnly(serviceId)) === 'DENIED';
+
+  // A szerver szabálya: csak aktív (számolt állapot) bérlet, és ha szolgáltatáshoz kötött, csak arra a kezelésre.
+  const activePasses = (selectedGuest?.passes ?? []).filter(
+    (p) =>
+      p.status === PassStatus.ACTIVE &&
+      passCoversService(p.serviceId, selectedServiceId) &&
+      !isBlocked(p.serviceId),
+  );
 
   useEffect(() => {
     if (!selectedGuest) {
       setSelectedPassId('');
       return;
     }
+    const preselectedPass = activePasses.find((p) => p.id === initialPassId);
     const matchingByService = activePasses.find(
       (p) => p.serviceId && p.serviceId === selectedServiceId,
     );
-    setSelectedPassId(matchingByService?.id ?? activePasses[0]?.id ?? '');
-  }, [selectedGuestId, selectedServiceId]);
+    setSelectedPassId(
+      preselectedPass?.id ?? matchingByService?.id ?? activePasses[0]?.id ?? '',
+    );
+  }, [selectedGuestId, selectedServiceId, initialPassId]);
 
   if (!isOpen) return null;
 
   const selectedPass = activePasses.find((p) => p.id === selectedPassId);
   const selectedService = treatmentServices.find(
-    (s) => s.id === selectedServiceId,
+    (s) => s.id === selectedServiceId && !isBlocked(s.id),
   );
-
-  const filteredGuests = guests.filter((g) => {
-    const q = guestSearch.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      `${g.lastName} ${g.firstName}`.toLowerCase().includes(q) ||
-      g.barcode.toLowerCase().includes(q)
-    );
-  });
+  const genderMissing =
+    !!selectedGuest &&
+    womenOnlyAccess(
+      selectedGuest.gender,
+      isWomenOnly(selectedService?.id) || isWomenOnly(selectedPass?.serviceId),
+    ) === 'GENDER_MISSING';
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedGuest || !selectedPass || !selectedServiceId) return;
+    // A gomb nem tiltott: hiányzó adatnál a mezők alatt jelenik meg, mi hiányzik.
+    if (!selectedGuest || !selectedPass || !selectedService) {
+      setShowErrors(true);
+      return;
+    }
     onConfirmDeduct({
       guestId: selectedGuest.id,
       passId: selectedPass.id,
@@ -105,237 +159,240 @@ export const DeductTreatmentModal: React.FC<DeductTreatmentModalProps> = ({
     });
   };
 
+  const guestError = showErrors && !selectedGuest;
+  const serviceError = showErrors && !selectedService;
+  const passError = showErrors && !!selectedGuest && !selectedPass;
+
   const remainingAfterDeduction =
-    selectedPass?.type === PassType.OCCASION_BASED
+    selectedPass && isOccasionPassType(selectedPass.type)
       ? Math.max(0, (selectedPass.remainingPasses ?? 1) - 1)
       : 'Korlátlan';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm overflow-y-auto">
-      <div className="my-8 w-full max-w-2xl overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 px-6 py-4 text-slate-900 dark:text-white">
-          <div className="flex items-center gap-2.5">
-            <Ticket className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
-            <div>
-              <h3 className="text-lg font-semibold text-slate-900 dark:text-white">
-                Alkalmas Kezelés Kiválasztása & Bérlet Levonás
-              </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Kézi kezelésválasztás, bérletellenőrzés és tranzakciós alkalomlevonás
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-500 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white"
-          >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent onInteractOutside={(e) => e.preventDefault()}>
+        <DialogHeader>
+          <DialogTitle>
+            Alkalmas Kezelés Kiválasztása & Bérlet Levonás
+          </DialogTitle>
+          <DialogDescription>
+            Kezelés kiválasztása, bérletellenőrzés és egy alkalom levonása.
+          </DialogDescription>
+        </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-5">
-          {/* 1. Vendég kiválasztása */}
-          <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">
-              1. Vendég Kiválasztása
-            </label>
-            {!initialGuest && (
-              <div className="relative mb-2">
-                <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-                <input
-                  type="text"
-                  value={guestSearch}
-                  onChange={(e) => setGuestSearch(e.target.value)}
-                  placeholder="Keresés név vagy vonalkód alapján..."
-                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 pl-9 pr-3 py-2 text-sm text-slate-900 dark:text-white"
-                />
-              </div>
+        <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
+          <DialogBody className="space-y-5">
+            {notice && (
+              <Alert>
+                <AlertDescription>{notice}</AlertDescription>
+              </Alert>
             )}
-            <select
-              value={selectedGuestId}
-              onChange={(e) => setSelectedGuestId(e.target.value)}
-              className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2.5 text-sm font-semibold text-slate-900 dark:text-white"
-            >
-              {filteredGuests.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.lastName} {g.firstName} (#{g.barcode}) —{' '}
-                  {(g.passes ?? []).filter((p) => p.isActive && !p.isFrozen)
-                    .length}{' '}
-                  aktív bérlet
-                </option>
-              ))}
-            </select>
-          </div>
 
-          {/* 2. Kezelés (Service) kézi kiválasztása */}
-          <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">
-              2. Kezelés Kézi Kiválasztása (Vendégmonitoron megjelenik)
-            </label>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {treatmentServices.map((srv) => {
-                const isSelected = srv.id === selectedServiceId;
-                return (
-                  <button
-                    key={srv.id}
-                    type="button"
-                    onClick={() => setSelectedServiceId(srv.id)}
-                    className={`flex items-center justify-between rounded-xl border p-3 text-left transition-all ${
-                      isSelected
-                        ? 'border-emerald-600 bg-emerald-50/80 dark:bg-emerald-950/50 ring-2 ring-emerald-600/20'
-                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/80'
-                    }`}
-                  >
-                    <div>
-                      <span className="font-bold text-sm text-slate-900 dark:text-white block">
+            <div className="flex flex-col gap-1.5">
+              <GuestPicker
+                guests={guestOptions}
+                value={selectedGuestId}
+                onChange={setSelectedGuestId}
+                describeGuest={(g) =>
+                  `${
+                    (g.passes ?? []).filter(
+                      (p) => p.status === PassStatus.ACTIVE,
+                    ).length
+                  } aktív bérlet`
+                }
+                invalid={guestError}
+                describedBy={guestError ? `${fieldId}-guest-error` : undefined}
+              />
+              {guestError && (
+                <p
+                  id={`${fieldId}-guest-error`}
+                  role="alert"
+                  className="text-xs text-destructive"
+                >
+                  Nincs kiválasztott vendég. Válaszd ki, kinek a bérletéből
+                  vonod le az alkalmat.
+                </p>
+              )}
+            </div>
+
+            <div
+              role="group"
+              aria-labelledby={`${fieldId}-services`}
+              aria-describedby={
+                serviceError ? `${fieldId}-services-error` : undefined
+              }
+            >
+              <h3 id={`${fieldId}-services`} className={blockTitleClassName}>
+                Kezelés (a vendégmonitoron is megjelenik)
+              </h3>
+              {treatmentServices.length === 0 ? (
+                <Alert>
+                  <AlertDescription>
+                    <AlertTitle>Még nincs kezelés felvéve.</AlertTitle>
+                    Alkalom levonásához előbb egy admin vegyen fel kezelést a
+                    Bérletek és termékek oldalon.
+                  </AlertDescription>
+                </Alert>
+              ) : (
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {treatmentServices.map((srv) => (
+                    <Button
+                      key={srv.id}
+                      variant="secondary"
+                      aria-pressed={srv.id === selectedServiceId}
+                      disabled={isBlocked(srv.id)}
+                      onClick={() => setSelectedServiceId(srv.id)}
+                      className={`${optionClassName} flex-col items-start gap-0.5 p-3 text-left`}
+                    >
+                      <span className="text-[13px] font-semibold text-foreground">
                         {srv.name}
                       </span>
-                      <span className="text-xs text-slate-500 dark:text-slate-400">
-                        {srv.durationMinutes} perc •{' '}
-                        {srv.priceHuf.toLocaleString('hu-HU')} Ft
+                      <span className="text-xs font-normal text-muted-foreground">
+                        {isBlocked(srv.id)
+                          ? 'Csak nőknek, férfi vendéggel nem választható'
+                          : `${srv.durationMinutes} perc, ${srv.priceHuf.toLocaleString('hu-HU')} Ft`}
                       </span>
-                    </div>
-                    {isSelected && (
-                      <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* 3. Aktív bérlet kiválasztása */}
-          <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">
-              3. Vendég Aktív Bérletének Kiválasztása ({activePasses.length} db elérhető)
-            </label>
-
-            {activePasses.length === 0 ? (
-              <div className="rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 p-4 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5 text-rose-800 dark:text-rose-200">
-                  <AlertTriangle className="h-5 w-5 text-rose-600 shrink-0" />
-                  <div className="text-xs">
-                    <strong className="block text-sm">
-                      Nincs felhasználható aktív bérlet!
-                    </strong>
-                    A vendégnek nincs érvényes bérlete, vagy minden alkalma elfogyott / fagyasztva van.
-                  </div>
+                    </Button>
+                  ))}
                 </div>
-                {selectedGuest && onOpenSellPass && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onClose();
-                      onOpenSellPass(selectedGuest);
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-500"
-                  >
-                    <Sparkles className="h-3.5 w-3.5" />
-                    Új Bérlet Eladása
-                  </button>
-                )}
-              </div>
-            ) : (
-              <div className="space-y-2">
-                {activePasses.map((p) => {
-                  const isSelected = p.id === selectedPassId;
-                  const rem = p.remainingPasses ?? 0;
-                  const isLow =
-                    p.type === PassType.OCCASION_BASED && rem <= 2;
-
-                  return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => setSelectedPassId(p.id)}
-                      className={`w-full flex flex-wrap items-center justify-between gap-2 rounded-xl border p-3.5 text-left transition-all ${
-                        isSelected
-                          ? 'border-emerald-600 bg-emerald-50/70 dark:bg-emerald-950/50 ring-2 ring-emerald-600/20'
-                          : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50'
-                      }`}
-                    >
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="font-bold text-sm text-slate-900 dark:text-white">
-                            {p.passTemplateName}
-                          </span>
-                          {isLow && (
-                            <span className="rounded-full bg-amber-100 dark:bg-amber-900/50 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-200">
-                              Figyelem: már csak {rem} alkalom!
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                          Érvényes:{' '}
-                          {new Date(p.expirationDate).toLocaleDateString(
-                            'hu-HU',
-                          )}{' '}
-                          • Eddig felhasznált: {p.usedPassesCount ?? 0} alk.
-                        </p>
-                      </div>
-                      <div className="text-right">
-                        <span className="text-xs text-slate-500 dark:text-slate-400 block">
-                          Jelenlegi egyenleg
-                        </span>
-                        <strong className="text-base font-extrabold text-emerald-700 dark:text-emerald-400">
-                          {p.type === PassType.TIME_BASED
-                            ? 'Korlátlan'
-                            : `${rem} / ${p.totalPasses} db`}
-                        </strong>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
-              Megjegyzés a kezeléshez (Opcionális)
-            </label>
-            <input
-              type="text"
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              placeholder="Pl. Hypoxi L250 gép, 30 perc..."
-              className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-sm text-slate-900 dark:text-white"
-            />
-          </div>
-
-          {/* Vendégmonitor előnézeti sáv */}
-          {selectedGuest && selectedPass && selectedService && (
-            <div className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 p-3.5 text-xs text-emerald-950 dark:text-emerald-200">
-              <span className="font-bold uppercase text-[10px] text-emerald-700 dark:text-emerald-400 block mb-1">
-                Vendégmonitoron megjelenő üzenet levonás után:
-              </span>
-              <p className="font-semibold">
-                „Üdvözlünk, {selectedGuest.lastName} {selectedGuest.firstName}!{' '}
-                {selectedService.name}. Hátralévő alkalmak:{' '}
-                {remainingAfterDeduction}. Kellemes kezelést kívánunk!”
-              </p>
+              )}
+              {serviceError && (
+                <p
+                  id={`${fieldId}-services-error`}
+                  role="alert"
+                  className="mt-2 text-xs text-destructive"
+                >
+                  {treatmentServices.length === 0
+                    ? 'Kezelés nélkül nem vonható le alkalom. Előbb vegyél fel kezelést.'
+                    : 'Nincs kiválasztott kezelés. Válaszd ki, melyik kezelésre vonod le az alkalmat.'}
+                </p>
+              )}
             </div>
-          )}
 
-          <div className="flex items-center justify-end gap-2.5 pt-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100"
-            >
+            <div role="group" aria-labelledby={`${fieldId}-passes`}>
+              <h3 id={`${fieldId}-passes`} className={blockTitleClassName}>
+                Aktív bérlet ({activePasses.length} elérhető)
+              </h3>
+
+              {activePasses.length === 0 ? (
+                <Alert variant="destructive" className="flex-wrap items-center">
+                  <AlertDescription>
+                    <AlertTitle>Nincs felhasználható aktív bérlet.</AlertTitle>A
+                    vendégnek nincs érvényes bérlete, vagy minden alkalma
+                    elfogyott, illetve fagyasztva van.
+                  </AlertDescription>
+                  {selectedGuest && onOpenSellPass && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        onClose();
+                        onOpenSellPass(selectedGuest);
+                      }}
+                    >
+                      Új bérlet eladása
+                    </Button>
+                  )}
+                </Alert>
+              ) : (
+                <div className="space-y-2">
+                  {activePasses.map((p) => {
+                    const rem = p.remainingPasses ?? 0;
+                    const isLow =
+                      p.type === PassType.OCCASION_BASED && rem <= 2;
+
+                    return (
+                      <Button
+                        key={p.id}
+                        variant="secondary"
+                        aria-pressed={p.id === selectedPassId}
+                        onClick={() => setSelectedPassId(p.id)}
+                        className={`${optionClassName} w-full flex-wrap justify-between gap-2 p-3 text-left`}
+                      >
+                        <span className="flex min-w-0 flex-col gap-0.5">
+                          <span className="flex flex-wrap items-center gap-2">
+                            <span className="text-[13px] font-semibold text-foreground">
+                              {p.passTemplateName}
+                            </span>
+                            {isLow && (
+                              <Badge variant="warning">
+                                Már csak {rem} alkalom
+                              </Badge>
+                            )}
+                          </span>
+                          <span className="text-xs font-normal text-muted-foreground">
+                            Érvényes: {formatPassExpiry(p)}, eddig felhasznált: {p.usedPassesCount ?? 0} alk.
+                          </span>
+                        </span>
+                        <span className="flex flex-col items-end">
+                          <span className="text-xs font-normal text-muted-foreground">
+                            Jelenlegi egyenleg
+                          </span>
+                          <span className="text-[13px] font-semibold tabular-nums text-foreground">
+                            {p.type === PassType.TIME_BASED
+                              ? 'Korlátlan'
+                              : `${rem} / ${p.totalPasses} db`}
+                          </span>
+                        </span>
+                      </Button>
+                    );
+                  })}
+                </div>
+              )}
+              {passError && activePasses.length > 0 && (
+                <p role="alert" className="mt-2 text-xs text-destructive">
+                  Nincs kiválasztott bérlet. Válaszd ki, melyik bérletből vonod
+                  le az alkalmat.
+                </p>
+              )}
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor={`${fieldId}-note`}>
+                Megjegyzés a kezeléshez (nem kötelező)
+              </Label>
+              <Input
+                id={`${fieldId}-note`}
+                data-barcode-ignore
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder="Pl. Hypoxi L250 gép, 30 perc"
+              />
+            </div>
+
+            {genderMissing && (
+              <Alert>
+                <AlertDescription>
+                  Ez a kezelés csak nőknek szól, de a vendég neme nincs
+                  megadva. Pótold a vendégadatlapon.
+                </AlertDescription>
+              </Alert>
+            )}
+
+            {selectedGuest && selectedPass && selectedService && (
+              <Alert>
+                <AlertDescription>
+                  <AlertTitle className="text-xs text-muted-foreground">
+                    A vendégmonitoron levonás után
+                  </AlertTitle>
+                  „Üdvözlünk, {selectedGuest.lastName} {selectedGuest.firstName}
+                  ! {selectedService.name}. Hátralévő alkalmak:{' '}
+                  {remainingAfterDeduction}. {greetingFor(selectedService).wish}”
+                </AlertDescription>
+              </Alert>
+            )}
+          </DialogBody>
+
+          <DialogFooter>
+            <Button variant="secondary" onClick={onClose}>
               Mégse
-            </button>
-            <button
-              type="submit"
-              disabled={isSubmitting || !selectedPass || !selectedServiceId}
-              className="rounded-xl bg-emerald-600 px-6 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-emerald-500 disabled:opacity-50"
-            >
+            </Button>
+            <Button type="submit" variant="primary" disabled={isSubmitting}>
               {isSubmitting ? 'Levonás...' : '1 Alkalom Levonása & Üdvözlés'}
-            </button>
-          </div>
+            </Button>
+          </DialogFooter>
         </form>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 };

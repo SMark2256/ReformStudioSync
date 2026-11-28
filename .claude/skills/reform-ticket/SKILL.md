@@ -101,7 +101,8 @@ A projekt szabályai, amelyeket a kódnak követnie kell:
   `@/features/sell-pass/ui/...`). Új slice-nál add hozzá az `index.ts`-t. Ha
   bizonytalan vagy, hova kerüljön valami, a `npm run lint:fsd` megmondja.
 - **Világos és sötét téma** minden recepciós/admin UI-ban (`.cursor/rules/theme-support.mdc`):
-  `dark:` párok vagy a `.reception-theme-dark` szabályok. A Vendégmonitor
+  új vagy átállított kódban csak tokenosztályok, a régi kódban `dark:` párok
+  vagy a `.reception-theme-dark` szabályok. A Vendégmonitor
   (`/monitor`, `.monitor-invariant`) kivétel, az mindig fix sötét/smaragd.
 - **Magyar felületi szöveg**, a meglévő hangnemben. A visszajelzés a
   `shared/lib/notify` toastjain megy, ne írj saját alertet.
@@ -111,7 +112,8 @@ A projekt szabályai, amelyeket a kódnak követnie kell:
 - **Prisma.** Séma módosításakor `npm run db:generate`. Távoli adatbázison
   (`db:push`, `db:migrate`, seed) csak kifejezett kérésre dolgozz, mert az az élő
   stúdió adata.
-- Felületet érintő munkánál használd az `impeccable` skillt.
+- Felületet érintő munkánál használd a `reformstudio-ui-skill`-t
+  (`.claude/skills/reformstudio-ui-skill/SKILL.md`), az a mérvadó UI-irány.
 
 ## 4. Quality gate
 
@@ -120,7 +122,7 @@ bash .claude/skills/reform-ticket/scripts/gate.sh
 ```
 
 Sorban futtatja: shared build, Prisma generate, typecheck (web + api, és az
-`e2e/`, ha van), api tesztek (vitest), `lint` (ESLint), `lint:fsd` (Steiger), web
+`e2e/`, ha van), api és web tesztek (vitest), `lint` (ESLint), `lint:fsd` (Steiger), web
 build. Az első hibánál megáll. Hibánál javítsd, és futtasd újra. Ne kapcsold ki a
 szabályt, és ne írd át a tesztet csak azért, hogy zöld legyen. Az ESLint
 warningjai nem állítják meg a gate-et.
@@ -146,7 +148,9 @@ van-e rá `test.fixme` regressziós teszt (a tesztnévben a ticketkulcs, pl.
 `fixme`-t cseréld `test`-re, és legyen zöld.
 
 Felületi változásnál indítsd el az appot (`run` skill, vagy `npm run dev:web`), és
-nézd meg a változást a valódi oldalon világos és sötét témában is.
+nézd meg a változást a valódi oldalon világos és sötét témában is. Felületi
+változásnál menj végig a `reformstudio-ui-skill` 10.4-es ellenőrzőlistáján
+(tiltott minták, szélességek, billentyűzet, szkenner, akadálymentesség).
 
 ## 5. Review, utána commit
 
@@ -188,14 +192,37 @@ Utána várj. A `main` felé csak kifejezett „oké” vagy „mehet a main” 
 ## 8. PR `demo` → `main`, és lezárás
 
 „Oké” után a `references/demo-es-main-pr.md` szerint nyiss PR-t a `demo`-ról a
-`main`-re. Ha a ticket felhasználó számára látható újdonság, kérdezd meg, kell-e
-verzióléptetés (`docs/versions/` és a `widgets/version-changelog`).
+`main`-re. A `demo` a következő verzión áll (gyökér `package.json`, pl. `0.3.0`),
+a `main`-re kerüléskor ez lesz a kiadás; a PR címébe írd bele a verziót
+(„demo → main: v0.3 (TICKET-NN, …)”).
 
 A `main` merge után:
 
 ```bash
 python .claude/skills/reform-ticket/scripts/reform_ticket.py transition TICKET-NN "Kész"
 ```
+
+### Kiadás
+
+Közvetlenül a `main` merge után, a `docs/WORKFLOW.md` 2.5 pontja szerint (a példa
+a v0.3):
+
+1. `CHANGELOG.md`: a `## v0.3 — a demo-n …` címsorba a merge dátuma
+   (`## v0.3 — ÉÉÉÉ-HH-NN`), a tételek egyeztetése az Újdonságok 0.3-as bejegyzéseivel.
+2. Tag a `main` merge commitjára:
+   `git fetch origin && git tag -a v0.3.0 origin/main -m "v0.3" && git push origin v0.3.0`
+3. GitHub Release a CHANGELOG szakaszával:
+   `bash scripts/release-notes.sh 0.3 > <ideiglenes fájl>`, majd
+   `gh release create v0.3.0 --title "v0.3" --notes-file <ideiglenes fájl>`.
+   A szkript csak kivágja a szakaszt, nem taggel és nem pushol.
+4. Új verzió nyitása a demón (külön ág, PR a `demo`-ra): `npm version 0.4.0
+   --workspaces --include-workspace-root --no-git-tag-version` (négy `package.json`
+   és a `package-lock.json`), a CHANGELOG-ban a dátum és fölé új
+   `## v0.4 — a demo-n, a következő main kiadással élesedik` szakasz. Innentől az
+   Újdonságok bejegyzései `version: '0.4'`-et kapnak.
+
+A tag, a push és a Release kifelé látszó lépés: a Megrendelő „mehet a main”-je
+erre is vonatkozik, de ha bármi eltér (pl. a `main`-en más is van), előbb szólj.
 
 ## 9. Beszámoló
 
@@ -218,7 +245,7 @@ vidd előbb a `demo`-ra, amelyikre a másik épül.
 | Skill | Mikor | Fázis |
 |---|---|---|
 | `diagnosing-bugs` | hibajavító ticketnél | 1 |
-| `impeccable` | felületet érintő munkánál | 3, 4 |
+| `reformstudio-ui-skill` | felületet érintő munkánál (4. fázisban a 10.4-es ellenőrzőlista) | 3, 4 |
 | `run` | a változás megnézése a futó appban | 4 |
 | `simplify`, majd `code-review` | kódváltozásnál, commit előtt | 5 |
 | `security-best-practices` | auth-, token- vagy jogosultság-változásnál | 5 |
