@@ -18,7 +18,7 @@ add át a `JIRA_API_TOKEN_FILE`-on keresztül).
 ## Parancsok
 
 ```bash
-S=.claude/skills/reform-ticket/scripts/reform_ticket.py
+S=.agents/skills/reform-ticket/scripts/reform_ticket.py
 python $S show TICKET-12                     # összefoglaló: leírás, státusz, epic, alfeladatok, kommentek
 python $S list                            # nyitott TICKET-ticketek (Kész nélkül)
 python $S list --jql 'project=TICKET AND status="Teendő"'

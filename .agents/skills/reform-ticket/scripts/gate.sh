@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ReformStudioSync quality gate. Az első hibánál megáll.
-# Használat: bash .claude/skills/reform-ticket/scripts/gate.sh   (a repó gyökeréből)
+# Használat: bash .agents/skills/reform-ticket/scripts/gate.sh   (a repó gyökeréből)
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
