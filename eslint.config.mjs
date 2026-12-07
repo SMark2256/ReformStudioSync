@@ -21,7 +21,7 @@ export default tseslint.config(
       'blob-report/**',
       'apps/api/prisma/migrations/**',
       // A UI skill kattintható prototípusa: statikus referencia, nem a projekt kódja.
-      '.claude/skills/*/references/prototype/**',
+      '.agents/skills/*/references/prototype/**',
     ],
   },
 

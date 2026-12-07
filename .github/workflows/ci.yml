@@ -43,7 +43,7 @@ jobs:
         run: npm ci --no-audit --no-fund
 
       - name: Quality gate
-        run: bash .claude/skills/reform-ticket/scripts/gate.sh
+        run: bash .agents/skills/reform-ticket/scripts/gate.sh
 
   # Amíg nincs `test:e2e` szkript (TICKET-11 előtt), az E2E job kimarad. A kihagyott job
   # sikeresnek számít, így kötelező checkként is beállítható, és a szkripttel magától bekapcsol.
