@@ -87,7 +87,7 @@ export class GuestsController {
     @Body() dto: CreateMeasurementDto,
     @CurrentUser() user: AuthUserDto,
   ) {
-    return this.guestsService.addMeasurement(id, dto, user.id);
+    return this.guestsService.addMeasurement(id, dto, user.studioId, user.id);
   }
 
   @Delete('guests/:id/measurements/:measurementId')
