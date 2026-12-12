@@ -311,8 +311,18 @@ export class GuestsService {
   async addMeasurement(
     guestId: string,
     dto: CreateMeasurementDto,
+    studioId: string,
     staffUserId: string,
   ): Promise<MeasurementDto> {
+    // Idegen stúdió vagy nem létező vendég ugyanaz a 404, mint az update-nél; a stúdió nincs alapértelmezve (fail-closed).
+    const guest = await this.prisma.guest.findFirst({
+      where: { id: guestId, studioId },
+      select: { id: true },
+    });
+    if (!guest) {
+      throw appError('GUEST.NOT_FOUND');
+    }
+
     const created = await this.prisma.measurement.create({
       data: {
         guestId,

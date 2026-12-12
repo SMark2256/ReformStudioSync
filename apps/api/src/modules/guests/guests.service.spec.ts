@@ -220,6 +220,62 @@ describe('GuestsService — belépések a vendégadatlapon (TICKET-40)', () => {
   });
 });
 
+describe('GuestsService — mérés rögzítése, stúdió-ellenőrzéssel', () => {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let prismaMock: any;
+  let service: GuestsService;
+
+  const created = {
+    id: 'ms-new',
+    guestId: 'guest-1',
+    recordedById: staff.id,
+    measuredAt: new Date('2026-11-10T09:00:00.000Z'),
+    weightKg: 70,
+    recordedBy: staff,
+  };
+
+  beforeEach(() => {
+    prismaMock = {
+      guest: {
+        // Csak a saját stúdió vendégét találja meg, mint az éles szűrő.
+        findFirst: vi.fn(({ where }) =>
+          Promise.resolve(
+            where.id === 'guest-1' && where.studioId === STUDIO ? { id: 'guest-1' } : null,
+          ),
+        ),
+      },
+      measurement: { create: vi.fn().mockResolvedValue(created) },
+    };
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    service = new GuestsService(prismaMock as any, {} as any, {} as any);
+  });
+
+  it('a saját stúdió vendégéhez rögzíthető a mérés', async () => {
+    const res = await service.addMeasurement('guest-1', { weightKg: 70 }, STUDIO, staff.id);
+
+    expect(prismaMock.guest.findFirst).toHaveBeenCalledWith({
+      where: { id: 'guest-1', studioId: STUDIO },
+      select: { id: true },
+    });
+    expect(prismaMock.measurement.create).toHaveBeenCalledTimes(1);
+    expect(res).toMatchObject({ id: 'ms-new', guestId: 'guest-1', weightKg: 70 });
+  });
+
+  it('idegen stúdió vendégéhez nem rögzíthető: 404, és mérés nem jön létre', async () => {
+    await expect(
+      service.addMeasurement('guest-1', { weightKg: 70 }, 'other-studio', staff.id),
+    ).rejects.toMatchObject({ code: 'GUEST.NOT_FOUND', status: 404 });
+    expect(prismaMock.measurement.create).not.toHaveBeenCalled();
+  });
+
+  it('nem létező vendégnél ugyanaz a 404', async () => {
+    await expect(
+      service.addMeasurement('nincs-ilyen', { weightKg: 70 }, STUDIO, staff.id),
+    ).rejects.toMatchObject({ code: 'GUEST.NOT_FOUND', status: 404 });
+    expect(prismaMock.measurement.create).not.toHaveBeenCalled();
+  });
+});
+
 describe('GuestsService — mérés törlése (TICKET-8)', () => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let prismaMock: any;
