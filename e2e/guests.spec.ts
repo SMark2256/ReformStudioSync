@@ -23,6 +23,11 @@ function demoSimulator(page: Page) {
     .last();
 }
 
+/** A szimulátor „Bármely vendég beolvasása” választója. */
+function simulatorGuestSelect(page: Page) {
+  return demoSimulator(page).getByRole('combobox', { name: 'Bármely vendég beolvasása (köredzés)' });
+}
+
 test.describe('Új vendég felvétele', () => {
   test('a recepción felvett vendég azonnal megjelenik és beolvasható', async ({ page }) => {
     await loginToReception(page);
@@ -48,18 +53,20 @@ test.describe('Új vendég felvétele', () => {
 });
 
 test.describe('Regresszió: TICKET-3', () => {
-  test.fixme(
+  test(
     'TICKET-3: új vendég felvétele után azonnal kiválasztható a beléptető szimulátorban',
     async ({ page }) => {
       await page.goto('/demo');
       await page.getByRole('button', { name: /Új Tesztvendég/ }).click();
       await createGuest(page);
 
-      await expect(demoSimulator(page)).toContainText(NEW_GUEST_NAME);
+      // A /demo oldalon felvett vendég rögtön ki van választva, és beolvasható.
+      await expect(simulatorGuestSelect(page)).toHaveText(`${NEW_GUEST_NAME} (#${NEW_GUEST.barcode})`);
+      await expect(demoSimulator(page).getByRole('button', { name: 'Beolvasás', exact: true })).toBeEnabled();
     },
   );
 
-  test.fixme(
+  test(
     'TICKET-3: más fülön (recepción) felvett vendég újratöltés nélkül megjelenik a /demo oldalon',
     async ({ page, context }) => {
       await page.goto('/demo');
@@ -72,7 +79,11 @@ test.describe('Regresszió: TICKET-3', () => {
 
       await page.bringToFront();
       await expect(page.getByRole('button', { name: NEW_GUEST_NAME, exact: true })).toBeVisible();
-      await expect(demoSimulator(page)).toContainText(NEW_GUEST_NAME);
+
+      // A szimulátor választójában is ott van, és kiválasztható (a zárt választó az opciókat nem rendereli).
+      await simulatorGuestSelect(page).click();
+      await page.getByRole('option', { name: `${NEW_GUEST_NAME} (#${NEW_GUEST.barcode})` }).click();
+      await expect(simulatorGuestSelect(page)).toHaveText(`${NEW_GUEST_NAME} (#${NEW_GUEST.barcode})`);
     },
   );
 });
