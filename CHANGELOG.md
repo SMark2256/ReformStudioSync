@@ -2,10 +2,18 @@
 
 A verziók a legújabbtól a legrégebbiig. A `demo` ágon gyűlő változások a következő verzió alá kerülnek, és a `main`-re kerüléskor válnak kiadássá (Git tag + GitHub Release). Az alkalmazáson belüli Újdonságok menü (és a bejelentkezőoldal verzió-ablaka) forrása: `apps/web/src/entities/release-note/model/releaseNotes.ts`. A verziószám egyetlen forrása a gyökér `package.json`; a kiadás menete: `docs/WORKFLOW.md` → „Kiadás”. Egy verzió szakasza: `bash scripts/release-notes.sh <verzió>`.
 
-## v0.3 — a `demo`-n, a következő `main` kiadással élesedik
+## v0.4 — a `demo`-n, a következő `main` kiadással élesedik
+
+### Javítások
+- **Vendégadatok stúdiónként elzárva:** a vendéghez kötött műveletek (mérés, fotó, dokumentum, belső megjegyzés, aláírásra váró dokumentumok, vendég és bérletei lekérése) csak a saját stúdió vendégeire működnek; egy másik stúdió munkatársa nem láthatja és nem módosíthatja őket, és a fotóhoz csak a saját stúdió kezelése választható. (PR #71, #73, #74)
+
+## v0.3 — 2026-11-28
 
 ### Új funkciók és oldalak
 - **Online időpontfoglalás:** új Foglalások oldal valós idejű napi és heti (gépenkénti) naptárral, várólistával és foglalási beállításokkal (nyitvatartás, munkaszüneti napok, zárvatartás, gépletiltás, kezelési sorrend). A vendégek a `/foglalas` oldalon belépés nélkül, vagy e-mailes kóddal belépve foglalhatnak; visszaigazolás, 24 órás emlékeztető és kezelőlink e-mailben. A kapacitás (közös HIEMT/Intimpad gép, 5 perc szünet) nem írható felül; bérletlevonás csak megérkezéskor vagy „Nem jelent meg”-nél, pontosan egyszer. Várólista 30 perces tartással, egyirányú Google Naptár szinkron. (TICKET-57)
+- **Kozmetikai kezelések és helyben beengedés:** a kozmetikus saját oszlopot kap a napi naptárban (arckezelés, masszázs, laminálás, lifting, lézeres szőrtelenítés); a kozmetikai bérletből megérkezéskor 1 alkalom vonódik le. „Most kezdődik”: az új foglalás ablakában a vendég azonnal beengedhető szabad helyre. Az utolsó kezdés időpontja a Beállításokban állítható. (TICKET-59)
+- **Napijegy:** külön bérlettípus, a vásárlás napján zárásig érvényes (a nyitvatartás szerint), nem hosszabbítható és nem fagyasztható. A meglévő „1 Alkalmas Napijegy” sablonok és jegyek napijeggyé váltak, a még érvényes jegyek lejárata nem rövidült. (TICKET-7)
+- **Bérlet-hátralék (részletfizetés):** bérleteladáskor „Részletfizetés” jelöléssel a vendég most csak egy részt fizet; az adatlapon látszik az ár, a befizetett összeg, a hátralék és mióta áll fenn. A bérlethez rögzített befizetés csökkenti, a sztornó visszaállítja; beolvasáskor a recepció is jelzi. (TICKET-14)
 - **Tabletes vendégfelvétel:** a Vendégfelvétel oldalon indított adatlapot (új vagy meglévő vendég; Köredzés, Hypoxi) a vendég a tableten tölti ki és írja alá érintőceruzával: adatkezelési tájékoztató, egészségügyi hozzájárulás és kérdőív, ellenjavallatok, tagsági szerződés, hozzájárulások, profilkép. Átadás ezen az eszközön vagy valós időben a párosított tabletre; a vendégmódból csak a munkatárs kódjával lehet kilépni. Duplikáció-figyelmeztetés, meglévő vendégnél csak a hiányzó dokumentumok. A recepció ellenőrzi (mérések, naplózott egészségügyi válaszok) és jóváhagyja: a vendégprofil frissül, az aláírt változat változatlanul megmarad, a PDF-ek (Noto Sans) a vendégprofilon megnyithatók és e-mailben elküldhetők. A szövegek jogi felülvizsgálatra váró helyőrzők. (TICKET-56)
 - **Levelezés:** új menüpont sablonokkal (személyre szabható mezők, kép és hivatkozás, élő előnézet, tesztlevél), automatikus üdvözlő, születésnapi és névnapi levéllel (külön kapcsolhatók, egy alkalomra egy levél), csoportos küldéssel (szűrés szolgáltatás, bérletállapot és utolsó látogatás szerint, címzettlista, csak hozzájárulással, leiratkozó linkkel) és az elküldött e-mailek szűrhető naplójával. A levelek kimenő sorban, óránkénti korláttal mennek ki, a hibás újraküldhető. A vendégadatlapon új Levelek fül (egyéni levél, előzmények) és marketing-hozzájárulás; nyilvános leiratkozó oldal. (TICKET-55)
 - **Belépés e-mailben kapott kóddal:** jelszó helyett a megadott e-mail címre érkező 6 jegyű kóddal lehet belépni; a kód 10 percig érvényes, és csak egyszer használható. (TICKET-35)
@@ -13,6 +21,7 @@ A verziók a legújabbtól a legrégebbiig. A `demo` ágon gyűlő változások 
 - **Monitorok oldal:** a vendégmonitorok és tabletek kezelése saját oldalt kapott, a profilpanelből érhető el. (TICKET-38)
 - **Születésnapi köszöntés:** a születésnapos vendéget konfetti köszönti a Vendégmonitoron. (TICKET-36)
 - **Vendég neme, női köredzés:** új vendég felvételekor a nem kötelező, a keresztnévből előtöltve (a meglévő vendégeknél a keresztnév alapján kitöltve). A csak nőknek szóló szolgáltatás (női köredzés) bérlete és tagsága férfi vendégnek nem adható el, és vele nem léptethető be; „nincs megadva” nemnél figyelmeztetés. Új szolgáltatásnál „Csak nőknek” jelölő. (TICKET-42)
+- **Oldalbemutató:** új oldalon a sarokban felajánljuk, hogy megmutatjuk, mi hol van; a fejléc „?” gombjával bármikor újranézhető, a Beállítások → Súgó alatt minden bemutató újraindítható. A recepció mellett a Vendégek, Bérletek, Pénzügy, Újdonságok és Beállítások oldalon is, az újdonságokat pedig a helyükön mutatja meg. (TICKET-53, TICKET-54)
 
 ### Fejlesztések
 - **Új navigáció:** a felső fülsor helyett bal oldali menü (Recepció, Vendégek, Bérletek és termékek, Pénzügy); minden résznek saját címe van, könyvjelzőzhető, és frissítés után ugyanott maradsz. (TICKET-21)
@@ -20,12 +29,27 @@ A verziók a legújabbtól a legrégebbiig. A `demo` ágon gyűlő változások 
   - Recepció: felül gyorsműveletek és napi összesítő, alatta beolvasás, utoljára azonosított vendég, vendégkereső, mai kassza és mai érkezések. (TICKET-22)
   - Vendégek: áttekinthető táblázat (kártyaszám, név, telefon, bérlet, fennmaradó alkalmak, lejárat, állapot), soronként nyíló adatlap. (TICKET-23)
   - Pénzügy, Bérletek és termékek, Újdonságok, bejelentkezés és demó. (TICKET-24)
+- **Levegősebb, átláthatóbb felület:**
+  - nagyobb térközök és olvashatóbb táblázatok; a kapcsolatjelzők (QR csatorna, kijelzők, hang, tablet) a fejlécbe költöztek (TICKET-45);
+  - rendezettebb recepciós pult: kiemelt Új vendég gomb, a ritkább műveletek a vendégkereső sorának „⋯” menüjében (TICKET-46);
+  - legfeljebb két sor magas vendéglista, szakaszokra bontott adatlap (TICKET-47);
+  - bérletsablon és szolgáltatás felvétele külön ablakban, olvashatóbb Pénzügy táblázatok (TICKET-48).
+- **Elutasítás oka és gyorsgombok:** elutasított beolvasásnál látszik az ok (tartozás összeggel és napokkal, lejárt bérlet, elfogyott alkalmak, fagyasztás, szüneteltetett tagság), és a beolvasott vendéggel egy gombnyomásra jön a Befizetés, az Új bérlet vagy az Alkalom levonása. A kivételesen beengedett vendég jelölést kap a mai érkezések között, a lejárt bérlet a keresőben „Lejárt” / „Nincs alkalom” jelöléssel látszik. (TICKET-18)
+- **Hibás mérés törlése:** a Mérések fülön megerősítés után törölhető; adminisztrátor bármelyiket, munkatárs a saját rögzítését. (TICKET-8)
+- **Vendégfotók nagyban:** a Fényképek fülön a képre kattintva a teljes fotó nagyban nyílik meg, lapozható. (TICKET-52)
+- **QR csatorna alapból kikapcsolva:** a fejléc „QR csatorna” gombjával kapcsolható be; a kód kézi beírása kikapcsolva is működik. (TICKET-50)
+- **Tesztkártyák:** a tesztkörnyezetben a Vonalkódos beléptetés alatt kártyák próbálják ki a beléptetés eseteit; élesben nem jelennek meg. (TICKET-49)
 - **Belépések a vendégadatlapon:** új „Belépések” fül (időpont, köredzés vagy kezelés, bérlet, rögzítő, állapot: sikeres / sztornózott / elutasított az okkal); a Bérletek fülön bérletenként is. (TICKET-40)
 - **Szűrhető Újdonságok:** típus szerinti szűrés, kártyánként nyitható részletek. (TICKET-37)
 - **Verziónkénti változáslista:** a bejelentkezésnél és a Vendégmonitoron mindig a futó verzió látszik; a verziószámra kattintva az Újdonságokból épülő, verziónként lenyitható lista nyílik (elöl a jelenlegi verzió). (TICKET-44)
 - **Egységes hibaüzenetek:** minden hiba egyformán jelenik meg; lejárt bejelentkezésnél automatikusan a belépőoldalra visz. (TICKET-9)
 
 ### Javítások
+- **Belépés tartozással:** 5 napnál régebbi tagdíj-elmaradásnál vagy bérlet-hátraléknál a beolvasás elutasít (az 5. napon még beenged), ismeretlen hátraléknál sem enged át csendben; „Kivételes beengedés” kötelező indoklással, naplózva. A Vendégmonitor a tartozást nem mutatja. (TICKET-15)
+- **Gyorsgombok a beolvasott vendéggel:** a Befizetés és az Alkalom levonása ablak a beolvasott vendéggel nyílik, nem a lista első vendégével. (TICKET-18)
+- **Vendégválasztó a bérleteladásban:** az Új bérlet, az alkalomlevonás és a befizetés ablakában név, vonalkód vagy telefonszám alapján kereshető a vendég; eladni csak kiválasztott vendégnek lehet. (TICKET-4)
+- **Gyors gépelés a QR-olvasó mellett:** szövegmezőben a gyors gépelés nem akad be és nem indít téves beolvasást. (TICKET-5)
+- **Új vendég a demóban:** a demó szimulátora és a Tesztvendégek lista újratöltés nélkül mutatja az újonnan felvett vendégeket. (TICKET-3)
 - **Beolvasás alkalmas bérlettel:** ha a vendégnek csak alkalmas bérlete van, a csippantás után a kezelésválasztó ablak nyílik meg (előre kitöltve), és a levonás a megerősítéskor történik; nincs több ingyenes köredzés-belépés kezelésbérlettel. (TICKET-39)
 - **Bérletfagyasztás:** feloldáskor naptári napok szerint hosszabbodik a lejárat; csak érvényes bérlet fagyasztható; az előzményekben látszik, ki fagyasztott vagy oldott fel. (TICKET-41)
 - **Szolgáltatáshoz illő üdvözlés:** a Vendégmonitor és a recepció a szolgáltatás szerint köszönt (köredzés: „Jó edzést”, kezelés: „Kellemes kezelést”, kozmetika: „Kellemes kikapcsolódást”); „Női Köredzés” csak a csak nőknek szóló köredzésnél. (TICKET-43)
