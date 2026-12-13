@@ -110,7 +110,7 @@ export const getJiraIssueUrl = (jiraKey: string): string =>
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
     id: 'v0.3-booking-settings-admin-only',
-    version: '0.3',
+    version: '0.4',
     date: '2026-12-13',
     kind: 'IMPROVEMENT',
     title: 'Foglalási beállítások: mit állít a recepció és mit az admin',
@@ -124,7 +124,7 @@ export const RELEASE_NOTES: ReleaseNote[] = [
   },
   {
     id: 'v0.3-passes-admin-controls-hidden',
-    version: '0.3',
+    version: '0.4',
     date: '2026-12-13',
     kind: 'FIX',
     title: 'Bérletek: az admin gombjai csak adminnak látszanak',
@@ -138,7 +138,7 @@ export const RELEASE_NOTES: ReleaseNote[] = [
   },
   {
     id: 'v0.3-monitor-pairing-hint',
-    version: '0.3',
+    version: '0.4',
     date: '2026-12-13',
     kind: 'FIX',
     title: 'Vendégmonitor: jó helyre mutat a párosítás',
