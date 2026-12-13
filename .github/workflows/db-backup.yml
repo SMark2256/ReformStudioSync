@@ -1,0 +1,199 @@
+# Éjszakai adatbázis-mentés (v1.0 cél, 4.3): pg_dump a Supabase adatbázisról, titkosítva
+# artifactként, és minden futáskor visszaállítási próba egy üres Postgres 17-be.
+# Leírás, titkok, visszaállítás: docs/BACKUP.md.
+#
+# A REPO PUBLIKUS: a logok és az artifactok bárki számára láthatók, aki be van jelentkezve a
+# GitHubra. Ezért a dump csak titkosítva hagyhatja el a runnert, és a logba nem írunk adatot
+# vagy kapcsolati sztringet (csak sorszámokat és verziót).
+name: DB backup
+
+on:
+  schedule:
+    # 01:30 UTC = 02:30 (télen, CET) / 03:30 (nyáron, CEST) Budapesten. A GitHub az ütemezett
+    # futást csúsztathatja, és csak az alapértelmezett ágon (main) indítja.
+    - cron: '30 1 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: db-backup
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  # A pg_dump főverziója egyezzen a szerverével (Supabase: Postgres 17). A kliens a service
+  # konténerével azonos képből fut, így nem kell apt-ból telepíteni.
+  PG_IMAGE: postgres:17
+  PG_MAJOR: '17'
+
+jobs:
+  backup:
+    name: Mentés és visszaállítási próba
+    # Forkban nincsenek meg a titkok; ott ne fusson.
+    if: github.repository == 'SMark2256/ReformStudioSync'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        # bash -eo pipefail: a docker | cut láncban is megáll az első hibán.
+        shell: bash
+
+    services:
+      restore:
+        image: postgres:17
+        env:
+          POSTGRES_USER: restore
+          POSTGRES_PASSWORD: restore
+          POSTGRES_DB: restore
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U restore -d restore"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    env:
+      BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+      BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+      RESTORE_URL: postgresql://restore:restore@localhost:5432/restore
+
+    steps:
+      - name: Titkok ellenőrzése
+        run: |
+          missing=0
+          if [ -z "$BACKUP_DATABASE_URL" ]; then
+            echo "::error title=Hiányzó titok::A BACKUP_DATABASE_URL repository secret nincs beállítva (gh secret set BACKUP_DATABASE_URL, lásd docs/BACKUP.md)."
+            missing=1
+          fi
+          if [ -z "$BACKUP_PASSPHRASE" ]; then
+            echo "::error title=Hiányzó titok::A BACKUP_PASSPHRASE repository secret nincs beállítva (gh secret set BACKUP_PASSPHRASE, lásd docs/BACKUP.md)."
+            missing=1
+          fi
+          [ "$missing" -eq 0 ] || exit 1
+          # A transaction pooler (6543, pgbouncer) nem alkalmas pg_dumpra; a DIRECT_URL-lel
+          # megegyező session kapcsolat kell (5432). Az értéket nem írjuk ki.
+          case "$BACKUP_DATABASE_URL" in
+            *:6543*|*pgbouncer=true*)
+              echo "::error title=Rossz kapcsolat::A BACKUP_DATABASE_URL a transaction poolerre mutat (6543). A DIRECT_URL értékét add meg (5432-es port)."
+              exit 1 ;;
+          esac
+          if [ "${#BACKUP_PASSPHRASE}" -lt 20 ]; then
+            echo "::error title=Gyenge jelmondat::A BACKUP_PASSPHRASE legalább 20 karakter legyen (pl. openssl rand -base64 32)."
+            exit 1
+          fi
+          # A munkamappa a runner ideiglenes könyvtárában (a job szintű env-ben a runner
+          # kontextus még nem érhető el).
+          WORK="$RUNNER_TEMP/db-backup"
+          install -d -m 700 "$WORK"
+          echo "WORK=$WORK" >> "$GITHUB_ENV"
+
+      - name: Szerver verziója
+        run: |
+          major=$(docker run --rm --network host -e BACKUP_DATABASE_URL "$PG_IMAGE" \
+            sh -c 'psql "$BACKUP_DATABASE_URL" -XtAc "show server_version_num"' | cut -c1-2)
+          echo "Szerver főverzió: $major, kliens: $PG_MAJOR"
+          if [ "$major" != "$PG_MAJOR" ]; then
+            echo "::error title=Verzióeltérés::A szerver Postgres $major, a workflow pg_dumpja $PG_MAJOR. Frissítsd a PG_IMAGE / PG_MAJOR értékét és a service képet."
+            exit 1
+          fi
+
+      - name: pg_dump (public séma, benne a _prisma_migrations)
+        run: |
+          stamp=$(date -u +%Y-%m-%dT%H%MZ)
+          echo "STAMP=$stamp" >> "$GITHUB_ENV"
+          # A dump a runner ideiglenes mappájába kerül, a konténer a runner felhasználójaként ír.
+          docker run --rm --network host -e BACKUP_DATABASE_URL \
+            --user "$(id -u):$(id -g)" -v "$WORK:/work" "$PG_IMAGE" \
+            sh -c 'pg_dump --dbname="$BACKUP_DATABASE_URL" --format=custom --schema=public --file=/work/db.dump'
+          echo "Dump mérete: $(du -h "$WORK/db.dump" | cut -f1)"
+
+          # A forrás néhány számát elmentjük a visszaállítás összevetéséhez (csak számok).
+          docker run --rm --network host -e BACKUP_DATABASE_URL "$PG_IMAGE" \
+            sh -c 'psql "$BACKUP_DATABASE_URL" -XtA -v ON_ERROR_STOP=1 -c "
+              select (select count(*) from pg_tables where schemaname = '"'"'public'"'"'),
+                     (select count(*) from public._prisma_migrations)"' > "$WORK/source.counts"
+
+      - name: Titkosítás (GPG, AES256)
+        run: |
+          printf '%s' "$BACKUP_PASSPHRASE" | gpg --batch --yes --quiet \
+            --pinentry-mode loopback --passphrase-fd 0 \
+            --symmetric --cipher-algo AES256 --compress-algo none \
+            --s2k-mode 3 --s2k-digest-algo SHA512 --s2k-count 65011712 \
+            --output "$WORK/reformstudio-db-$STAMP.dump.gpg" "$WORK/db.dump"
+          # A titkosítatlan dumpot azonnal töröljük; a próba a titkosított fájlból fejt vissza,
+          # így azt bizonyítja, hogy a feltöltött artifact visszaállítható.
+          rm -f "$WORK/db.dump"
+          mkdir -p "$WORK/upload"
+          mv "$WORK/reformstudio-db-$STAMP.dump.gpg" "$WORK/upload/"
+          ( cd "$WORK/upload" && sha256sum "reformstudio-db-$STAMP.dump.gpg" > "reformstudio-db-$STAMP.dump.gpg.sha256" )
+
+      - name: Visszaállítási próba (üres Postgres 17)
+        run: |
+          printf '%s' "$BACKUP_PASSPHRASE" | gpg --batch --yes --quiet \
+            --pinentry-mode loopback --passphrase-fd 0 \
+            --decrypt --output "$WORK/restore.dump" "$WORK/upload/reformstudio-db-$STAMP.dump.gpg"
+
+          # A public séma az üres adatbázisban már létezik, a Supabase publikációja itt nincs:
+          # ezeket a TOC-bejegyzéseket kihagyjuk, minden más hiba megállítja a visszaállítást.
+          docker run --rm --network host --user "$(id -u):$(id -g)" -v "$WORK:/work" "$PG_IMAGE" \
+            sh -c 'pg_restore --list /work/restore.dump \
+                     | grep -vE " SCHEMA - public | PUBLICATION( TABLE)? " > /work/restore.list'
+          docker run --rm --network host -e RESTORE_URL -v "$WORK:/work" "$PG_IMAGE" \
+            sh -c 'pg_restore --dbname="$RESTORE_URL" --no-owner --no-privileges \
+                     --single-transaction --exit-on-error \
+                     --use-list=/work/restore.list /work/restore.dump'
+          rm -f "$WORK/restore.dump"
+
+      - name: Ellenőrző lekérdezések
+        run: |
+          read -r src_tables src_migrations < <(tr '|' ' ' < "$WORK/source.counts")
+          out=$(docker run --rm --network host -e RESTORE_URL "$PG_IMAGE" \
+            sh -c 'psql "$RESTORE_URL" -XtA -F " " -v ON_ERROR_STOP=1 -c "
+              select (select count(*) from pg_tables where schemaname = '"'"'public'"'"'),
+                     (select count(*) from public._prisma_migrations
+                        where finished_at is not null and rolled_back_at is null),
+                     (select count(*) from public._prisma_migrations),
+                     (select count(*) from public.users),
+                     (select count(*) from public.guests),
+                     (select count(*) from public.services),
+                     (select count(*) from public.guest_passes),
+                     (select count(*) from public.visits),
+                     (select count(*) from public.payments)"')
+          read -r tables applied migrations users guests services passes visits payments <<< "$out"
+
+          {
+            echo "### Adatbázis-mentés $STAMP"
+            echo
+            echo "| | Forrás | Visszaállítva |"
+            echo "| --- | --- | --- |"
+            echo "| táblák (public) | $src_tables | $tables |"
+            echo "| _prisma_migrations | $src_migrations | $migrations (ebből lefutott: $applied) |"
+            echo
+            echo "Visszaállított sorok: users $users, guests $guests, services $services, guest_passes $passes, visits $visits, payments $payments."
+            echo
+            echo "Titkosított fájl SHA-256: \`$(cut -d' ' -f1 "$WORK/upload/reformstudio-db-$STAMP.dump.gpg.sha256")\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "táblák $tables/$src_tables, migrációk $migrations/$src_migrations, users $users"
+
+          fail=0
+          [ "$tables" = "$src_tables" ] || { echo "::error::A visszaállított táblák száma ($tables) eltér a forrásétól ($src_tables)."; fail=1; }
+          [ "$migrations" = "$src_migrations" ] || { echo "::error::A _prisma_migrations sorainak száma ($migrations) eltér a forrásétól ($src_migrations)."; fail=1; }
+          [ "$applied" -gt 0 ] || { echo "::error::A _prisma_migrations táblában nincs lefutott migráció."; fail=1; }
+          [ "$users" -gt 0 ] || { echo "::error::A users tábla üres a visszaállítás után."; fail=1; }
+          exit "$fail"
+
+      # Csak a titkosított fájl és az ellenőrzőösszege kerül fel; a mappában más nincs.
+      - name: Titkosított mentés feltöltése
+        uses: actions/upload-artifact@v7
+        with:
+          name: reformstudio-db-${{ env.STAMP }}
+          path: ${{ env.WORK }}/upload/
+          retention-days: 30
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Ideiglenes fájlok törlése
+        if: always()
+        run: if [ -n "${WORK:-}" ]; then rm -rf "$WORK"; fi

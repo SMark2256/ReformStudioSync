@@ -104,6 +104,9 @@ A frontend statikus SPA-ként fut Cloudflare Workers Static Assets-en (`apps/web
    - **Monitoring Interval:** `5 minutes`
 3. A `/api/health` végpont minden 5. percben ébren tartja a Render konténert, és 30 percenként automatikusan lefuttat egy `SELECT 1` lekérdezést a Supabase adatbázison is.
 
+### 3.5. Adatbázis-mentés (GitHub Actions)
+Éjszakai, titkosított `pg_dump` visszaállítási próbával, 30 napos megőrzéssel. A beállítás (`BACKUP_DATABASE_URL`, `BACKUP_PASSPHRASE` titkok) és a visszaállítás lépései: [`BACKUP.md`](BACKUP.md).
+
 ---
 
 ## 4. Recepciós Hardverek Beüzemelése
