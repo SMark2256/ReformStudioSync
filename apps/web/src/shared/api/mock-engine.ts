@@ -3308,7 +3308,13 @@ class MockStudioEngine {
     const guest = state.guests.find((g) => g.id === guestId);
     if (!guest) throw appError('GUEST.NOT_FOUND');
 
+    // Mint az API-n: megadott, de ismeretlen kezelésnél nincs mentés.
     const srv = state.services.find((s) => s.id === input.serviceId);
+    if (input.serviceId && !srv) {
+      throw appError('COMMON.NOT_FOUND', {
+        message: 'A fotóhoz kiválasztott kezelés nem található.',
+      });
+    }
     const created: GuestPhotoDto = {
       id: `ph-${Date.now()}`,
       guestId,

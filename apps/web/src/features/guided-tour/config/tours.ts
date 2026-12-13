@@ -119,7 +119,7 @@ export const TOURS: Record<string, Tour> = {
       {
         target: anchor('passes.services'),
         title: 'Szolgáltatások és kezelések',
-        text: 'A kezelések és szolgáltatások listája. Újat a kártya „Új szolgáltatás” gombjával adsz hozzá.',
+        text: 'A kezelések és szolgáltatások listája. Újat az admin vesz fel a kártya „Új szolgáltatás” gombjával.',
       },
       helpButton,
     ],

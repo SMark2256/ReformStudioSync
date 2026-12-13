@@ -2,12 +2,12 @@
 
 A web a Cloudflare Workersen fut (`apps/web/wrangler.jsonc`, Workers Builds), az
 api a Renderen (`render.yaml`), az adatbázis a Supabase-en. A `main` minden pushja
-élesre megy: https://reformstudiosync.smark-siklodi.workers.dev.
+élesre megy: https://reformstudiosync.devdemos.workers.dev.
 
 A `demo` ág a tesztkörnyezet: ide kerül minden ticket, mielőtt a `main`-re menne.
 A `demo` minden pushja a Cloudflare Workers Builds Previews-ra megy (kb. 1 perc),
 a teszthez ezt a címet add a felhasználónak:
-https://demo-reformstudiosync.smark-siklodi.workers.dev
+https://demo-reformstudiosync.devdemos.workers.dev
 
 Ha a preview build elbukik vagy nem frissül, a Cloudflare MCP-vel nézd meg a
 `reformstudiosync` Worker `demo` preview buildjének naplóját. A preview beállítása:

@@ -62,6 +62,20 @@ export class GuestsService {
     return `RS${Date.now().toString().slice(-6)}`;
   }
 
+  /**
+   * Írás előtt: a vendég a megadott stúdióé-e. Idegen stúdió vagy nem létező vendég ugyanaz a 404,
+   * mint az update-nél; a stúdió nincs alapértelmezve (fail-closed).
+   */
+  private async assertGuestInStudio(guestId: string, studioId: string): Promise<void> {
+    const guest = await this.prisma.guest.findFirst({
+      where: { id: guestId, studioId },
+      select: { id: true },
+    });
+    if (!guest) {
+      throw appError('GUEST.NOT_FOUND');
+    }
+  }
+
   private getFullGuestIncludes() {
     return {
       passes: {
@@ -161,7 +175,10 @@ export class GuestsService {
     return guests.map((g) => this.mapGuest(g));
   }
 
-  async findOne(id: string, studioId = DEFAULT_STUDIO_ID): Promise<GuestDto> {
+  async findOne(id: string, studioId: string): Promise<GuestDto> {
+    // Előbb a stúdió-ellenőrzés, mert a díjtétel-pótlás ír: idegen stúdió vendégénél semmi ne
+    // keletkezzen. A pótlás a teljes lekérdezés előtt fut, így a friss díjtételek is látszanak.
+    await this.assertGuestInStudio(id, studioId);
     await this.finance.ensureDuesForGuest(id);
     const guest = await this.prisma.guest.findFirst({
       where: { id, studioId },
@@ -179,7 +196,7 @@ export class GuestsService {
 
   async findGuestPasses(
     guestId: string,
-    studioId = DEFAULT_STUDIO_ID,
+    studioId: string,
   ): Promise<GuestPassDto[]> {
     const guest = await this.findOne(guestId, studioId);
     return guest.passes ?? [];
@@ -311,8 +328,11 @@ export class GuestsService {
   async addMeasurement(
     guestId: string,
     dto: CreateMeasurementDto,
+    studioId: string,
     staffUserId: string,
   ): Promise<MeasurementDto> {
+    await this.assertGuestInStudio(guestId, studioId);
+
     const created = await this.prisma.measurement.create({
       data: {
         guestId,
@@ -398,6 +418,7 @@ export class GuestsService {
   async addPhoto(
     guestId: string,
     dto: CreateGuestPhotoDto,
+    studioId: string,
   ): Promise<GuestPhotoDto> {
     // Szerveroldali méret-ellenőrzés (max ~600 KB optimalizált WebP/JPEG adatfolyam)
     const maxCompressedBytes = 750 * 1024;
@@ -406,6 +427,21 @@ export class GuestsService {
       dto.compressedSizeBytes > maxCompressedBytes
     ) {
       throw appError('GUEST.PHOTO_TOO_LARGE');
+    }
+
+    await this.assertGuestInStudio(guestId, studioId);
+
+    // A kezelés is a saját stúdióé legyen; idegen vagy ismeretlen kezelésnél nincs írás.
+    if (dto.serviceId) {
+      const service = await this.prisma.service.findFirst({
+        where: { id: dto.serviceId, studioId },
+        select: { id: true },
+      });
+      if (!service) {
+        throw appError('COMMON.NOT_FOUND', {
+          message: 'A fotóhoz kiválasztott kezelés nem található.',
+        });
+      }
     }
 
     const created = await this.prisma.guestPhoto.create({
@@ -444,7 +480,10 @@ export class GuestsService {
   async createDocument(
     guestId: string,
     dto: CreateGuestDocumentDto,
+    studioId: string,
   ): Promise<GuestDocumentDto> {
+    await this.assertGuestInStudio(guestId, studioId);
+
     const isSigned = Boolean(dto.signatureDataUrl);
     const created = await this.prisma.guestDocument.create({
       data: {
@@ -480,9 +519,11 @@ export class GuestsService {
   async signDocument(
     documentId: string,
     dto: SignGuestDocumentDto,
+    studioId: string,
   ): Promise<GuestDocumentDto> {
-    const existing = await this.prisma.guestDocument.findUnique({
-      where: { id: documentId },
+    // Idegen stúdió vendégének dokumentuma ugyanaz a 404, mint a nem létező (fail-closed).
+    const existing = await this.prisma.guestDocument.findFirst({
+      where: { id: documentId, guest: { studioId } },
       include: { guest: true },
     });
     if (!existing) {
@@ -517,9 +558,9 @@ export class GuestsService {
     };
   }
 
-  async listPendingDocuments(): Promise<GuestDocumentDto[]> {
+  async listPendingDocuments(studioId: string): Promise<GuestDocumentDto[]> {
     const docs = await this.prisma.guestDocument.findMany({
-      where: { status: DocumentStatus.PENDING_SIGNATURE },
+      where: { status: DocumentStatus.PENDING_SIGNATURE, guest: { studioId } },
       include: { guest: true },
       orderBy: { createdAt: 'desc' },
     });
@@ -542,8 +583,11 @@ export class GuestsService {
   async addInternalNote(
     guestId: string,
     dto: CreateGuestNoteDto,
+    studioId: string,
     staffUserId: string,
   ): Promise<GuestNoteDto> {
+    await this.assertGuestInStudio(guestId, studioId);
+
     const created = await this.prisma.guestNote.create({
       data: {
         guestId,

@@ -12,19 +12,19 @@ A Koordinátor szál minden munkához (reggeli Jira áttekintés vagy eseti kér
 ## Jegyek
 | Jira | Cím | Típus | Méret | Függ |
 | --- | --- | --- | --- | --- |
-| KAN-12 | ... | NEW_FEATURE | S/M/L | – |
+| TICKET-12 | ... | NEW_FEATURE | S/M/L | – |
 
 ## Worker bontás
-- Worker A (párhuzamos): KAN-12 — ág: KAN-12, érintett: apps/web/src/features/...
-- Worker B (A után): KAN-13 — ág: KAN-13, érintett: apps/api/src/modules/...
+- Worker A (párhuzamos): TICKET-12 — ág: TICKET-12, érintett: apps/web/src/features/...
+- Worker B (A után): TICKET-13 — ág: TICKET-13, érintett: apps/api/src/modules/...
 
 ## Elfogadási feltételek
 - ...
 - gate.sh zöld
 
 ## Újdonságok bejegyzések
-- KAN-12 → NEW_FEATURE, link: receptionTab 'guests'
-- KAN-13 → FIX, link nélkül
+- TICKET-12 → NEW_FEATURE, link: receptionTab 'guests'
+- TICKET-13 → FIX, link nélkül
 
 ## Nyitott kérdések a Megrendelőnek
 - ...

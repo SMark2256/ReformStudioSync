@@ -109,6 +109,44 @@ export const getJiraIssueUrl = (jiraKey: string): string =>
 
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    id: 'v0.3-booking-settings-admin-only',
+    version: '0.4',
+    date: '2026-12-13',
+    kind: 'IMPROVEMENT',
+    title: 'Foglalási beállítások: mit állít a recepció és mit az admin',
+    summary:
+      'A nyitvatartást, a foglalási szabályokat, a kezeléseket és a munkaszüneti napokat csak az admin módosítja; a gépletiltás és a zárvatartás a recepcióé is.',
+    details: [
+      'Foglalások → Beállítások: a recepció a Gépek, a Rendkívüli zárvatartás és gépletiltás, valamint a Google Naptár szinkron kártyát látja.',
+      'A Nyitvatartás és foglalási szabályok, a Kezelések és sorrend és a Munkaszüneti napok kártya csak adminnak jelenik meg, és a szerver is csak az admin módosítását fogadja el.',
+    ],
+    jiraKey: 'TICKET-57',
+  },
+  {
+    id: 'v0.3-passes-admin-controls-hidden',
+    version: '0.4',
+    date: '2026-12-13',
+    kind: 'FIX',
+    title: 'Bérletek: az admin gombjai csak adminnak látszanak',
+    summary:
+      'Az új bérletsablon, az új szolgáltatás, a bérlet hosszabbítása és fagyasztása csak adminnak jelenik meg.',
+    details: [
+      'Ezeket a műveleteket a szerver eddig is csak adminnak engedte; a recepció a gombot látta, de a mentés hibával megállt.',
+      'A Bérletek és termékek oldalon a recepció a listákat látja, a vendégadatlap Bérletek fülén a bérleteket és a belépéseket.',
+    ],
+    jiraKey: 'TICKET-24',
+  },
+  {
+    id: 'v0.3-monitor-pairing-hint',
+    version: '0.4',
+    date: '2026-12-13',
+    kind: 'FIX',
+    title: 'Vendégmonitor: jó helyre mutat a párosítás',
+    summary:
+      'A Vendégmonitor kódbekérő képernyője a Monitorok oldalra küld (a profilpanelből), ott generálható a párosító kód.',
+    jiraKey: 'TICKET-38',
+  },
+  {
     id: 'v0.3-reception-denied-reason',
     version: '0.3',
     date: '2026-11-28',

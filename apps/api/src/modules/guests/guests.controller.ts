@@ -87,7 +87,7 @@ export class GuestsController {
     @Body() dto: CreateMeasurementDto,
     @CurrentUser() user: AuthUserDto,
   ) {
-    return this.guestsService.addMeasurement(id, dto, user.id);
+    return this.guestsService.addMeasurement(id, dto, user.studioId, user.id);
   }
 
   @Delete('guests/:id/measurements/:measurementId')
@@ -107,8 +107,12 @@ export class GuestsController {
   @ApiOperation({
     summary: 'Méretoptimalizált (WebP) kezelési / állapotfotó mentése a vendéghez (2. ütem)',
   })
-  addPhoto(@Param('id') id: string, @Body() dto: CreateGuestPhotoDto) {
-    return this.guestsService.addPhoto(id, dto);
+  addPhoto(
+    @Param('id') id: string,
+    @Body() dto: CreateGuestPhotoDto,
+    @CurrentUser() user: AuthUserDto,
+  ) {
+    return this.guestsService.addPhoto(id, dto, user.studioId);
   }
 
   @Post('guests/:id/documents')
@@ -118,14 +122,15 @@ export class GuestsController {
   createDocument(
     @Param('id') id: string,
     @Body() dto: CreateGuestDocumentDto,
+    @CurrentUser() user: AuthUserDto,
   ) {
-    return this.guestsService.createDocument(id, dto);
+    return this.guestsService.createDocument(id, dto, user.studioId);
   }
 
   @Get('documents/pending')
   @ApiOperation({ summary: 'Tableten aláírásra váró dokumentumok listázása' })
-  listPendingDocuments() {
-    return this.guestsService.listPendingDocuments();
+  listPendingDocuments(@CurrentUser() user: AuthUserDto) {
+    return this.guestsService.listPendingDocuments(user.studioId);
   }
 
   @Post('documents/:id/sign')
@@ -133,8 +138,9 @@ export class GuestsController {
   signDocument(
     @Param('id') id: string,
     @Body() dto: SignGuestDocumentDto,
+    @CurrentUser() user: AuthUserDto,
   ) {
-    return this.guestsService.signDocument(id, dto);
+    return this.guestsService.signDocument(id, dto, user.studioId);
   }
 
   @Post('guests/:id/notes')
@@ -144,6 +150,6 @@ export class GuestsController {
     @Body() dto: CreateGuestNoteDto,
     @CurrentUser() user: AuthUserDto,
   ) {
-    return this.guestsService.addInternalNote(id, dto, user.id);
+    return this.guestsService.addInternalNote(id, dto, user.studioId, user.id);
   }
 }
