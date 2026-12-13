@@ -69,9 +69,9 @@ Helyi Szinkron Aktív” feliratot mutat, így az `expectMonitorIdle()` ott nem 
 
 ## Regressziós tesztek (`test.fixme`)
 
-A TICKET-1–4 hibáira írt tesztek `test.fixme(...)`-vel vannak jelölve, és a nevük
+A TICKET-1–4 hibáira írt tesztek `test.fixme(...)`-vel kerültek be, és a nevük
 a ticketszámmal kezdődik. A hibát javító ticketben a `fixme`-t `test`-re kell
-cserélni, és a tesztnek zöldnek kell lennie. Egy-egy ticket tesztjei:
+cserélni, és a tesztnek zöldnek kell lennie. Jelenleg egy `test.fixme` sincs az E2E-ben. Egy-egy ticket tesztjei:
 `npm run test:e2e -- -g "TICKET-2"`.
 A javítással együtt írt regressziós tesztek (pl. TICKET-25) eleve `test`-ként
 kerülnek be, a nevük ugyanígy a ticketszámmal kezdődik.
@@ -80,7 +80,7 @@ kerülnek be, a nevük ugyanígy a ticketszámmal kezdődik.
 |---|---|
 | TICKET-1 | `check-in.spec.ts` |
 | TICKET-2 | `monitor.spec.ts` (a TICKET-32 óta `test`) |
-| TICKET-3 | `guests.spec.ts` |
+| TICKET-3 | `guests.spec.ts` (a javítás a #58-ban, a tesztek a #75 óta `test`; a szimulátor vendégválasztóját megnyitva ellenőrzi, mert a zárt választó az opciókat nem rendereli) |
 | TICKET-4 | `sell-pass.spec.ts` (a vendégválasztó szerepét a javítás dönti el, a lokátort ahhoz kell igazítani) |
 | TICKET-25 | `record-payment.spec.ts` |
 | TICKET-29 | `monitor.spec.ts` (socket.io stub) |
