@@ -353,9 +353,10 @@ export const MonitorPage: React.FC = () => {
                 Ezen az eszközön nem vagy bejelentkezve recepciósként. A
                 Vendégmonitor aktiválásához nyisd meg a recepción a{' '}
                 <strong className="font-semibold text-emerald-300">
-                  Bérletek és termékek
+                  Monitorok
                 </strong>{' '}
-                oldalt, generálj egy kódot, és írd be ide:
+                oldalt (a profilpanelből), generálj egy kódot, és írd be
+                ide:
               </p>
             </div>
 

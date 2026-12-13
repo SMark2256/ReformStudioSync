@@ -30,7 +30,7 @@ import type {
   UpsertHolidayOverrideRequestDto,
   WaitlistEntryDto,
 } from '@reform/shared';
-import { request } from './client';
+import { request, requireMockAdmin } from './client';
 import { mockBookingEngine } from './mock-booking';
 
 /** A nyilvános foglaló vendég munkamenetének fejléce (kódos belépés után). */
@@ -112,19 +112,24 @@ export const bookingApi = {
   },
 
   updateSettings(patch: Partial<BookingSettingsDto>): Promise<BookingSettingsDto> {
-    return request('/bookings/settings', json('PATCH', patch), () => mockBookingEngine.updateSettings(patch));
+    return request('/bookings/settings', json('PATCH', patch), () => {
+      requireMockAdmin();
+      return mockBookingEngine.updateSettings(patch);
+    });
   },
 
   reorderTreatments(treatmentIds: string[]): Promise<BookableTreatmentDto[]> {
-    return request('/bookings/treatments/order', json('PUT', { treatmentIds }), () =>
-      mockBookingEngine.reorderTreatments(treatmentIds),
-    );
+    return request('/bookings/treatments/order', json('PUT', { treatmentIds }), () => {
+      requireMockAdmin();
+      return mockBookingEngine.reorderTreatments(treatmentIds);
+    });
   },
 
   updateTreatment(id: string, patch: { isActive?: boolean; isOnline?: boolean }): Promise<BookableTreatmentDto> {
-    return request(`/bookings/treatments/${id}`, json('PATCH', patch), () =>
-      mockBookingEngine.updateTreatment(id, patch),
-    );
+    return request(`/bookings/treatments/${id}`, json('PATCH', patch), () => {
+      requireMockAdmin();
+      return mockBookingEngine.updateTreatment(id, patch);
+    });
   },
 
   updateResource(id: string, isActive: boolean): Promise<BookingResourceDto> {
@@ -142,13 +147,17 @@ export const bookingApi = {
   },
 
   upsertHolidayOverride(dto: UpsertHolidayOverrideRequestDto): Promise<HolidayOverrideDto> {
-    return request('/bookings/holidays', json('PUT', dto), () => mockBookingEngine.upsertHolidayOverride(dto));
+    return request('/bookings/holidays', json('PUT', dto), () => {
+      requireMockAdmin();
+      return mockBookingEngine.upsertHolidayOverride(dto);
+    });
   },
 
   deleteHolidayOverride(dayKey: string): Promise<{ dayKey: string }> {
-    return request(`/bookings/holidays/${dayKey}`, json('DELETE'), () =>
-      mockBookingEngine.deleteHolidayOverride(dayKey),
-    );
+    return request(`/bookings/holidays/${dayKey}`, json('DELETE'), () => {
+      requireMockAdmin();
+      return mockBookingEngine.deleteHolidayOverride(dayKey);
+    });
   },
 
   getWaitlist(): Promise<WaitlistEntryDto[]> {

@@ -1,6 +1,7 @@
-import { PassTemplateDto, PassType, ServiceDto } from '@reform/shared';
+import { PassTemplateDto, PassType, Role, ServiceDto } from '@reform/shared';
 import { Plus } from 'lucide-react';
 import React, { useState } from 'react';
+import { useAuthStore } from '@/shared/auth';
 import {
   Badge,
   Button,
@@ -92,45 +93,60 @@ interface PassesTabProps {
 }
 
 // Bérletek és termékek (`/passes`): bérletsablonok és szolgáltatások listája; az újak
-// felvétele modálban. A vendégmonitorok a fiókpanel Monitorok oldalán (`/monitors`) vannak.
+// felvétele modálban, csak adminnak (az API is ellenőrzi). A vendégmonitorok a fiókpanel
+// Monitorok oldalán (`/monitors`) vannak.
 export const PassesTab: React.FC<PassesTabProps> = ({
   templates,
   services,
   onRefreshAll,
-}) => (
-  <>
-    <PageHeader
-      title="Bérletek és termékek"
-      description="Bérletsablonok és szolgáltatások beállítása."
-    />
-    {/* A szolgáltatások neve hosszú lehet: a két kártya csak széles kijelzőn kerül egymás mellé. */}
-    <div className="grid grid-cols-1 gap-4 md:gap-6 2xl:grid-cols-2">
-      <PassTemplatesCard templates={templates} onRefreshAll={onRefreshAll} />
-      <ServicesCard services={services} onRefreshAll={onRefreshAll} />
-    </div>
-  </>
-);
+}) => {
+  const isAdmin = useAuthStore((s) => s.user?.role === Role.ADMIN);
+  return (
+    <>
+      <PageHeader
+        title="Bérletek és termékek"
+        description="Bérletsablonok és szolgáltatások beállítása."
+      />
+      {/* A szolgáltatások neve hosszú lehet: a két kártya csak széles kijelzőn kerül egymás mellé. */}
+      <div className="grid grid-cols-1 gap-4 md:gap-6 2xl:grid-cols-2">
+        <PassTemplatesCard
+          templates={templates}
+          isAdmin={isAdmin}
+          onRefreshAll={onRefreshAll}
+        />
+        <ServicesCard
+          services={services}
+          isAdmin={isAdmin}
+          onRefreshAll={onRefreshAll}
+        />
+      </div>
+    </>
+  );
+};
 
 const PassTemplatesCard: React.FC<{
   templates: PassTemplateDto[];
+  isAdmin: boolean;
   onRefreshAll: () => void;
-}> = ({ templates, onRefreshAll }) => {
+}> = ({ templates, isAdmin, onRefreshAll }) => {
   const [dialogOpen, setDialogOpen] = useState(false);
 
   return (
     <Card data-tour="passes.templates">
       <CardHeader>
         <CardTitle>Bérletsablonok</CardTitle>
-        <CardActions>
-          <Button
-            variant="secondary"
-            data-tour="passes.new-template"
-            onClick={() => setDialogOpen(true)}
-          >
-            <Plus aria-hidden strokeWidth={1.75} />
-            Új bérletsablon
-          </Button>
-        </CardActions>
+        {isAdmin && (
+          <CardActions>
+            <Button
+              variant="secondary"
+              data-tour="passes.new-template"
+              onClick={() => setDialogOpen(true)}
+            >
+              <Plus aria-hidden strokeWidth={1.75} />
+              Új bérletsablon
+            </Button>
+          </CardActions>
+        )}
       </CardHeader>
       <CardContent className="p-0 md:p-0">
         <ResponsiveTable
@@ -138,22 +154,29 @@ const PassTemplatesCard: React.FC<{
           columns={templateColumns}
           rows={templates}
           getRowId={(t) => t.id}
-          emptyText="Még nincs bérletsablon. Vegyél fel egyet az „Új bérletsablon” gombbal."
+          emptyText={
+            isAdmin
+              ? 'Még nincs bérletsablon. Vegyél fel egyet az „Új bérletsablon” gombbal.'
+              : 'Még nincs bérletsablon. Az admin veheti fel.'
+          }
         />
       </CardContent>
-      <PassTemplateDialog
-        open={dialogOpen}
-        onOpenChange={setDialogOpen}
-        onCreated={onRefreshAll}
-      />
+      {isAdmin && (
+        <PassTemplateDialog
+          open={dialogOpen}
+          onOpenChange={setDialogOpen}
+          onCreated={onRefreshAll}
+        />
+      )}
     </Card>
   );
 };
 
 const ServicesCard: React.FC<{
   services: ServiceDto[];
+  isAdmin: boolean;
   onRefreshAll: () => void;
-}> = ({ services, onRefreshAll }) => {
+}> = ({ services, isAdmin, onRefreshAll }) => {
   const [dialogOpen, setDialogOpen] = useState(false);
 
   return (
@@ -161,12 +184,14 @@ const ServicesCard: React.FC<{
       <CardHeader>
         <CardTitle>Szolgáltatások és kezelések</CardTitle>
         <CardDescription>törzsadatok</CardDescription>
-        <CardActions>
-          <Button variant="secondary" onClick={() => setDialogOpen(true)}>
-            <Plus aria-hidden strokeWidth={1.75} />
-            Új szolgáltatás
-          </Button>
-        </CardActions>
+        {isAdmin && (
+          <CardActions>
+            <Button variant="secondary" onClick={() => setDialogOpen(true)}>
+              <Plus aria-hidden strokeWidth={1.75} />
+              Új szolgáltatás
+            </Button>
+          </CardActions>
+        )}
       </CardHeader>
       <CardContent className="p-0 md:p-0">
         <ResponsiveTable
@@ -174,14 +199,20 @@ const ServicesCard: React.FC<{
           columns={serviceColumns}
           rows={services}
           getRowId={(s) => s.id}
-          emptyText="Még nincs szolgáltatás. Vegyél fel egyet az „Új szolgáltatás” gombbal."
+          emptyText={
+            isAdmin
+              ? 'Még nincs szolgáltatás. Vegyél fel egyet az „Új szolgáltatás” gombbal.'
+              : 'Még nincs szolgáltatás. Az admin veheti fel.'
+          }
         />
       </CardContent>
-      <ServiceDialog
-        open={dialogOpen}
-        onOpenChange={setDialogOpen}
-        onCreated={onRefreshAll}
-      />
+      {isAdmin && (
+        <ServiceDialog
+          open={dialogOpen}
+          onOpenChange={setDialogOpen}
+          onCreated={onRefreshAll}
+        />
+      )}
     </Card>
   );
 };

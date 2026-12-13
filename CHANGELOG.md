@@ -6,6 +6,9 @@ A verziók a legújabbtól a legrégebbiig. A `demo` ágon gyűlő változások 
 
 ### Javítások
 - **Vendégadatok stúdiónként elzárva:** a vendéghez kötött műveletek (mérés, fotó, dokumentum, belső megjegyzés, aláírásra váró dokumentumok, vendég és bérletei lekérése) csak a saját stúdió vendégeire működnek; egy másik stúdió munkatársa nem láthatja és nem módosíthatja őket, és a fotóhoz csak a saját stúdió kezelése választható. (PR #71, #73, #74)
+- **Foglalási beállítások jogosultsága:** a nyitvatartást, a foglalási szabályokat, a kezelések sorrendjét és beállítását, valamint a munkaszüneti napokat csak az admin módosítja (a szerver is ellenőrzi); a gépletiltás, a zárvatartás és a napi foglalási munka a recepcióé is. A recepció a Beállításokban csak azt látja, amihez joga van. (TICKET-57)
+- **Bérletek és termékek:** az új bérletsablon, az új szolgáltatás, a hosszabbítás és a fagyasztás gombja csak adminnak látszik; a szerver ezeket eddig is csak adminnak engedte. (TICKET-24)
+- **Vendégmonitor:** a kódbekérő képernyő a Monitorok oldalra küld a párosító kódért. (TICKET-38)
 
 ## v0.3 — 2026-11-28
 

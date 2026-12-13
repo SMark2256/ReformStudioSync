@@ -296,9 +296,9 @@ Ha a vendég neme nincs megadva, az Áttekintés tetején figyelmeztetés jelzi:
 1. Adatlap → **Digitális kártya** (vagy a vendég sorában a **⋯** menü).
 2. Kattints a **Kártya letöltése (PNG)** gombra, és küldd el a képet a vendégnek. A telefonjáról felmutatva beolvasható.
 
-### 5.5. Hogyan hosszabbítok vagy fagyasztok bérletet?
+### 5.5. Hogyan hosszabbítok vagy fagyasztok bérletet? (admin)
 
-Adatlap → **Bérletek** fül.
+Adatlap → **Bérletek** fül. A hosszabbítás és a fagyasztás az admin joga: a recepció a fülön látja a bérleteket, az állapotukat, a fennmaradó alkalmakat és a belépéseket, de a **Módosítás indoka** mező és a gombok nem jelennek meg neki.
 
 1. Ha kell, írd be a **Módosítás indoka** mezőbe az okot (pl. „igazolt hiányzás”).
 2. Hosszabbítás: **+7 nap**, **+14 nap** vagy **+30 nap**.
@@ -358,6 +358,8 @@ Oldalsáv → **Pénzügy**.
 
 Oldalsáv → **Bérletek és termékek**.
 
+A recepció itt csak olvas: látja a bérletsablonok és a szolgáltatások listáját (ár, alkalom, érvényesség, időtartam), de az **Új bérletsablon** és az **Új szolgáltatás** gomb csak az adminnak jelenik meg.
+
 - **Bérletsablonok** → új sablon: **Típus** (**Alkalom alapú**, **Időkorlátos, korlátlan**, **Napijegy**), **Alkalmak száma**, **Érvényesség (nap)**, **Ár (Ft)** → **Bérletsablon hozzáadása**.
 - **Szolgáltatások és kezelések** → új szolgáltatás: kategória, **Időtartam (perc)**, **Listaár (Ft)**, és ha kell, **Csak nőknek** → **Szolgáltatás hozzáadása**.
 
@@ -407,7 +409,16 @@ A bérletből **csak megérkezéskor vagy „Nem jelent meg”-nél** vonódik l
 
 ### 7.5. Hol állítom be a foglalási szabályokat?
 
-**Beállítások** nézet:
+**Beállítások** nézet. Ki mit lát:
+
+| Kártya | Admin | Recepció |
+| --- | --- | --- |
+| Nyitvatartás és foglalási szabályok | módosít | nem látja |
+| Kezelések és sorrend | módosít | nem látja |
+| Gépek | letilt, enged | letilt, enged |
+| Rendkívüli zárvatartás és gépletiltás | rögzít, töröl | rögzít, töröl |
+| Munkaszüneti napok | módosít | nem látja |
+| Google Naptár szinkron | újrapróbál | újrapróbál |
 
 - **Nyitvatartás és foglalási szabályok:** naponta nyitás, zárás és utolsó kezdés; **Előre foglalható (nap)**, **Legkésőbb előtte (perc)**, **Online módosítás előtte (óra)**, **Várólistás tartás (perc)**, **Időpontok rácsa**, **Helyszín a levelekben** → **Mentés**.
 - **Kezelések és sorrend:** kezelésenként foglalható-e, online foglalható-e; a nyilakkal a sorrend (több kezelésnél ebben a sorrendben követik egymást).
