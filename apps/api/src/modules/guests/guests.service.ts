@@ -62,6 +62,20 @@ export class GuestsService {
     return `RS${Date.now().toString().slice(-6)}`;
   }
 
+  /**
+   * Írás előtt: a vendég a megadott stúdióé-e. Idegen stúdió vagy nem létező vendég ugyanaz a 404,
+   * mint az update-nél; a stúdió nincs alapértelmezve (fail-closed).
+   */
+  private async assertGuestInStudio(guestId: string, studioId: string): Promise<void> {
+    const guest = await this.prisma.guest.findFirst({
+      where: { id: guestId, studioId },
+      select: { id: true },
+    });
+    if (!guest) {
+      throw appError('GUEST.NOT_FOUND');
+    }
+  }
+
   private getFullGuestIncludes() {
     return {
       passes: {
@@ -314,14 +328,7 @@ export class GuestsService {
     studioId: string,
     staffUserId: string,
   ): Promise<MeasurementDto> {
-    // Idegen stúdió vagy nem létező vendég ugyanaz a 404, mint az update-nél; a stúdió nincs alapértelmezve (fail-closed).
-    const guest = await this.prisma.guest.findFirst({
-      where: { id: guestId, studioId },
-      select: { id: true },
-    });
-    if (!guest) {
-      throw appError('GUEST.NOT_FOUND');
-    }
+    await this.assertGuestInStudio(guestId, studioId);
 
     const created = await this.prisma.measurement.create({
       data: {
@@ -408,6 +415,7 @@ export class GuestsService {
   async addPhoto(
     guestId: string,
     dto: CreateGuestPhotoDto,
+    studioId: string,
   ): Promise<GuestPhotoDto> {
     // Szerveroldali méret-ellenőrzés (max ~600 KB optimalizált WebP/JPEG adatfolyam)
     const maxCompressedBytes = 750 * 1024;
@@ -417,6 +425,8 @@ export class GuestsService {
     ) {
       throw appError('GUEST.PHOTO_TOO_LARGE');
     }
+
+    await this.assertGuestInStudio(guestId, studioId);
 
     const created = await this.prisma.guestPhoto.create({
       data: {
@@ -454,7 +464,10 @@ export class GuestsService {
   async createDocument(
     guestId: string,
     dto: CreateGuestDocumentDto,
+    studioId: string,
   ): Promise<GuestDocumentDto> {
+    await this.assertGuestInStudio(guestId, studioId);
+
     const isSigned = Boolean(dto.signatureDataUrl);
     const created = await this.prisma.guestDocument.create({
       data: {
@@ -490,9 +503,11 @@ export class GuestsService {
   async signDocument(
     documentId: string,
     dto: SignGuestDocumentDto,
+    studioId: string,
   ): Promise<GuestDocumentDto> {
-    const existing = await this.prisma.guestDocument.findUnique({
-      where: { id: documentId },
+    // Idegen stúdió vendégének dokumentuma ugyanaz a 404, mint a nem létező (fail-closed).
+    const existing = await this.prisma.guestDocument.findFirst({
+      where: { id: documentId, guest: { studioId } },
       include: { guest: true },
     });
     if (!existing) {
@@ -527,9 +542,9 @@ export class GuestsService {
     };
   }
 
-  async listPendingDocuments(): Promise<GuestDocumentDto[]> {
+  async listPendingDocuments(studioId: string): Promise<GuestDocumentDto[]> {
     const docs = await this.prisma.guestDocument.findMany({
-      where: { status: DocumentStatus.PENDING_SIGNATURE },
+      where: { status: DocumentStatus.PENDING_SIGNATURE, guest: { studioId } },
       include: { guest: true },
       orderBy: { createdAt: 'desc' },
     });
@@ -552,8 +567,11 @@ export class GuestsService {
   async addInternalNote(
     guestId: string,
     dto: CreateGuestNoteDto,
+    studioId: string,
     staffUserId: string,
   ): Promise<GuestNoteDto> {
+    await this.assertGuestInStudio(guestId, studioId);
+
     const created = await this.prisma.guestNote.create({
       data: {
         guestId,

@@ -276,6 +276,280 @@ describe('GuestsService — mérés rögzítése, stúdió-ellenőrzéssel', () 
   });
 });
 
+// Csak a saját stúdió vendégét találja meg, mint az éles szűrő.
+const guestFindFirstInStudio = () =>
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  vi.fn(({ where }: any) =>
+    Promise.resolve(
+      where.id === 'guest-1' && where.studioId === STUDIO ? { id: 'guest-1' } : null,
+    ),
+  );
+
+const guestRow = { id: 'guest-1', studioId: STUDIO, lastName: 'Horváth', firstName: 'Dóra' };
+
+const pendingDoc = {
+  id: 'doc-1',
+  guestId: 'guest-1',
+  documentType: 'GDPR_CONSENT',
+  title: 'Adatkezelési nyilatkozat',
+  contentText: 'Szöveg',
+  fieldsJson: null,
+  signatureDataUrl: null,
+  signedAt: null,
+  status: 'PENDING_SIGNATURE',
+  createdAt: new Date('2026-11-10T09:00:00.000Z'),
+  guest: guestRow,
+};
+
+describe('GuestsService — fotó mentése, stúdió-ellenőrzéssel', () => {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let prismaMock: any;
+  let service: GuestsService;
+  const dto = { fileUrl: 'data:image/webp;base64,AAAA', compressedSizeBytes: 1000 };
+
+  beforeEach(() => {
+    prismaMock = {
+      guest: { findFirst: guestFindFirstInStudio() },
+      guestPhoto: {
+        create: vi.fn().mockResolvedValue({
+          id: 'ph-new',
+          guestId: 'guest-1',
+          serviceId: null,
+          service: null,
+          takenAt: new Date('2026-11-10T09:00:00.000Z'),
+          fileUrl: dto.fileUrl,
+          mimeType: 'image/webp',
+          originalSizeBytes: 0,
+          compressedSizeBytes: 1000,
+          width: 0,
+          height: 0,
+          visibilityRole: 'RECEPTIONIST',
+          note: null,
+        }),
+      },
+    };
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    service = new GuestsService(prismaMock as any, {} as any, {} as any);
+  });
+
+  it('a saját stúdió vendégéhez menthető a fotó', async () => {
+    const res = await service.addPhoto('guest-1', dto, STUDIO);
+
+    expect(prismaMock.guest.findFirst).toHaveBeenCalledWith({
+      where: { id: 'guest-1', studioId: STUDIO },
+      select: { id: true },
+    });
+    expect(prismaMock.guestPhoto.create).toHaveBeenCalledTimes(1);
+    expect(res).toMatchObject({ id: 'ph-new', guestId: 'guest-1' });
+  });
+
+  it('idegen stúdió vendégéhez nem menthető: 404, és fotó nem jön létre', async () => {
+    await expect(service.addPhoto('guest-1', dto, 'other-studio')).rejects.toMatchObject({
+      code: 'GUEST.NOT_FOUND',
+      status: 404,
+    });
+    expect(prismaMock.guestPhoto.create).not.toHaveBeenCalled();
+  });
+
+  it('nem létező vendégnél ugyanaz a 404', async () => {
+    await expect(service.addPhoto('nincs-ilyen', dto, STUDIO)).rejects.toMatchObject({
+      code: 'GUEST.NOT_FOUND',
+      status: 404,
+    });
+    expect(prismaMock.guestPhoto.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('GuestsService — dokumentum létrehozása, stúdió-ellenőrzéssel', () => {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let prismaMock: any;
+  let service: GuestsService;
+  const dto = {
+    documentType: 'GDPR_CONSENT',
+    title: 'Adatkezelési nyilatkozat',
+    contentText: 'Szöveg',
+  } as const;
+
+  beforeEach(() => {
+    prismaMock = {
+      guest: { findFirst: guestFindFirstInStudio() },
+      guestDocument: { create: vi.fn().mockResolvedValue(pendingDoc) },
+    };
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    service = new GuestsService(prismaMock as any, {} as any, {} as any);
+  });
+
+  it('a saját stúdió vendégéhez létrehozható a dokumentum', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const res = await service.createDocument('guest-1', dto as any, STUDIO);
+
+    expect(prismaMock.guest.findFirst).toHaveBeenCalledWith({
+      where: { id: 'guest-1', studioId: STUDIO },
+      select: { id: true },
+    });
+    expect(prismaMock.guestDocument.create).toHaveBeenCalledTimes(1);
+    expect(res).toMatchObject({ id: 'doc-1', guestId: 'guest-1', guestName: 'Horváth Dóra' });
+  });
+
+  it('idegen stúdió vendégéhez nem hozható létre: 404, és dokumentum nem jön létre', async () => {
+    await expect(
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      service.createDocument('guest-1', dto as any, 'other-studio'),
+    ).rejects.toMatchObject({ code: 'GUEST.NOT_FOUND', status: 404 });
+    expect(prismaMock.guestDocument.create).not.toHaveBeenCalled();
+  });
+
+  it('nem létező vendégnél ugyanaz a 404', async () => {
+    await expect(
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      service.createDocument('nincs-ilyen', dto as any, STUDIO),
+    ).rejects.toMatchObject({ code: 'GUEST.NOT_FOUND', status: 404 });
+    expect(prismaMock.guestDocument.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('GuestsService — aláírásra váró dokumentumok, stúdióra szűrve', () => {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let prismaMock: any;
+  let service: GuestsService;
+
+  beforeEach(() => {
+    prismaMock = {
+      guestDocument: {
+        // Csak a saját stúdió vendégeinek dokumentumait adja vissza, mint az éles szűrő.
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        findMany: vi.fn(({ where }: any) =>
+          Promise.resolve(where.guest?.studioId === STUDIO ? [pendingDoc] : []),
+        ),
+      },
+    };
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    service = new GuestsService(prismaMock as any, {} as any, {} as any);
+  });
+
+  it('a saját stúdió vendégeinek váró dokumentumai jönnek', async () => {
+    const res = await service.listPendingDocuments(STUDIO);
+
+    expect(prismaMock.guestDocument.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { status: 'PENDING_SIGNATURE', guest: { studioId: STUDIO } },
+      }),
+    );
+    expect(res).toHaveLength(1);
+    expect(res[0]).toMatchObject({ id: 'doc-1', guestName: 'Horváth Dóra' });
+  });
+
+  it('idegen stúdió dokumentumai nem jönnek', async () => {
+    await expect(service.listPendingDocuments('other-studio')).resolves.toEqual([]);
+  });
+});
+
+describe('GuestsService — dokumentum aláírása, stúdió-ellenőrzéssel', () => {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let prismaMock: any;
+  let service: GuestsService;
+  const dto = { signatureDataUrl: 'data:image/png;base64,AAAA' };
+
+  beforeEach(() => {
+    prismaMock = {
+      guestDocument: {
+        // Csak a saját stúdió vendégének dokumentumát találja meg, mint az éles szűrő.
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        findFirst: vi.fn(({ where }: any) =>
+          Promise.resolve(
+            where.id === 'doc-1' && where.guest?.studioId === STUDIO ? pendingDoc : null,
+          ),
+        ),
+        update: vi.fn().mockResolvedValue({
+          ...pendingDoc,
+          signatureDataUrl: dto.signatureDataUrl,
+          signedAt: new Date('2026-11-10T10:00:00.000Z'),
+          status: 'SIGNED',
+        }),
+      },
+    };
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    service = new GuestsService(prismaMock as any, {} as any, {} as any);
+  });
+
+  it('a saját stúdió vendégének dokumentuma aláírható', async () => {
+    const res = await service.signDocument('doc-1', dto, STUDIO);
+
+    expect(prismaMock.guestDocument.findFirst).toHaveBeenCalledWith({
+      where: { id: 'doc-1', guest: { studioId: STUDIO } },
+      include: { guest: true },
+    });
+    expect(prismaMock.guestDocument.update).toHaveBeenCalledTimes(1);
+    expect(res).toMatchObject({ id: 'doc-1', status: 'SIGNED' });
+  });
+
+  it('idegen stúdió dokumentuma nem írható alá: 404, és nincs módosítás', async () => {
+    await expect(service.signDocument('doc-1', dto, 'other-studio')).rejects.toMatchObject({
+      code: 'GUEST.DOCUMENT_NOT_FOUND',
+      status: 404,
+    });
+    expect(prismaMock.guestDocument.update).not.toHaveBeenCalled();
+  });
+
+  it('nem létező dokumentumnál ugyanaz a 404', async () => {
+    await expect(service.signDocument('nincs-ilyen', dto, STUDIO)).rejects.toMatchObject({
+      code: 'GUEST.DOCUMENT_NOT_FOUND',
+      status: 404,
+    });
+    expect(prismaMock.guestDocument.update).not.toHaveBeenCalled();
+  });
+});
+
+describe('GuestsService — belső megjegyzés, stúdió-ellenőrzéssel', () => {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let prismaMock: any;
+  let service: GuestsService;
+  const dto = { content: 'Térdfájdalom, kíméletes program.' };
+
+  beforeEach(() => {
+    prismaMock = {
+      guest: { findFirst: guestFindFirstInStudio() },
+      guestNote: {
+        create: vi.fn().mockResolvedValue({
+          id: 'note-new',
+          guestId: 'guest-1',
+          authorId: staff.id,
+          author: staff,
+          content: dto.content,
+          createdAt: new Date('2026-11-10T09:00:00.000Z'),
+        }),
+      },
+    };
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    service = new GuestsService(prismaMock as any, {} as any, {} as any);
+  });
+
+  it('a saját stúdió vendégéhez rögzíthető a megjegyzés', async () => {
+    const res = await service.addInternalNote('guest-1', dto, STUDIO, staff.id);
+
+    expect(prismaMock.guest.findFirst).toHaveBeenCalledWith({
+      where: { id: 'guest-1', studioId: STUDIO },
+      select: { id: true },
+    });
+    expect(prismaMock.guestNote.create).toHaveBeenCalledTimes(1);
+    expect(res).toMatchObject({ id: 'note-new', guestId: 'guest-1', authorName: staff.name });
+  });
+
+  it('idegen stúdió vendégéhez nem rögzíthető: 404, és megjegyzés nem jön létre', async () => {
+    await expect(
+      service.addInternalNote('guest-1', dto, 'other-studio', staff.id),
+    ).rejects.toMatchObject({ code: 'GUEST.NOT_FOUND', status: 404 });
+    expect(prismaMock.guestNote.create).not.toHaveBeenCalled();
+  });
+
+  it('nem létező vendégnél ugyanaz a 404', async () => {
+    await expect(
+      service.addInternalNote('nincs-ilyen', dto, STUDIO, staff.id),
+    ).rejects.toMatchObject({ code: 'GUEST.NOT_FOUND', status: 404 });
+    expect(prismaMock.guestNote.create).not.toHaveBeenCalled();
+  });
+});
+
 describe('GuestsService — mérés törlése (TICKET-8)', () => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let prismaMock: any;
@@ -358,6 +632,23 @@ describe('GuestsService — mérés törlése (TICKET-8)', () => {
     await expect(service.deleteMeasurement('guest-2', 'ms-1', admin)).rejects.toMatchObject({
       code: 'GUEST.MEASUREMENT_NOT_FOUND',
       status: 404,
+    });
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('idegen stúdió adminisztrátora sem törölheti: 404, és semmi nem törlődik', async () => {
+    // Csak a saját stúdió vendégének mérését találja meg, mint az éles szűrő.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    prismaMock.measurement.findFirst.mockImplementation(({ where }: any) =>
+      Promise.resolve(where.guest?.studioId === STUDIO ? measurement : null),
+    );
+    const foreignAdmin = { ...admin, id: 'admin-2', studioId: 'other-studio' };
+
+    await expect(
+      service.deleteMeasurement('guest-1', 'ms-1', foreignAdmin),
+    ).rejects.toMatchObject({ code: 'GUEST.MEASUREMENT_NOT_FOUND', status: 404 });
+    expect(prismaMock.measurement.findFirst).toHaveBeenCalledWith({
+      where: { id: 'ms-1', guestId: 'guest-1', guest: { studioId: 'other-studio' } },
     });
     expect(prismaMock.$transaction).not.toHaveBeenCalled();
   });
