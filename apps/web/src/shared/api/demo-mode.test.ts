@@ -13,7 +13,7 @@ describe('isTestEnvironment', () => {
 
   it('a demó preview hoston igaz', () => {
     expect(
-      isTestEnvironment('demo-reformstudiosync.smark-siklodi.workers.dev'),
+      isTestEnvironment('demo-reformstudiosync.devdemos.workers.dev'),
     ).toBe(true);
   });
 
@@ -23,7 +23,7 @@ describe('isTestEnvironment', () => {
   });
 
   it('élesben hamis', () => {
-    expect(isTestEnvironment('reformstudiosync.smark-siklodi.workers.dev')).toBe(
+    expect(isTestEnvironment('reformstudiosync.devdemos.workers.dev')).toBe(
       false,
     );
     expect(isTestEnvironment('www.demo-studio.hu')).toBe(false);
@@ -31,7 +31,7 @@ describe('isTestEnvironment', () => {
 
   it('Demó módban a hosttól függetlenül igaz', () => {
     vi.stubEnv('VITE_DEMO_MODE', 'true');
-    expect(isTestEnvironment('reformstudiosync.smark-siklodi.workers.dev')).toBe(
+    expect(isTestEnvironment('reformstudiosync.devdemos.workers.dev')).toBe(
       true,
     );
   });
