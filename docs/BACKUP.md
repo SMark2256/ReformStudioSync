@@ -45,7 +45,7 @@ A repó publikus. A futások logjait és artifactjait bármely bejelentkezett Gi
 ## 3. Futtatás és ellenőrzés
 
 - **Ütemezve:** a GitHub csak az alapértelmezett ágon (`main`) indít ütemezett futást. Az éjszakai mentés így a workflow `main`-re kerülése után indul.
-- **Kézzel** (bármely ágról, amelyen a workflow fájl megvan):
+- **Kézzel:** a GitHub a kézi indítást (`workflow_dispatch`) is csak akkor engedi, ha a workflow fájl az alapértelmezett ágon (`main`) megvan. Utána bármely ág saját változata indítható a `--ref` kapcsolóval:
   ```bash
   gh workflow run db-backup.yml --ref main   # vagy --ref demo
   gh run list --workflow db-backup.yml --limit 5
