@@ -2,7 +2,7 @@
 
 A verziók a legújabbtól a legrégebbiig. A `demo` ágon gyűlő változások a következő verzió alá kerülnek, és a `main`-re kerüléskor válnak kiadássá (Git tag + GitHub Release). Az alkalmazáson belüli Újdonságok menü (és a bejelentkezőoldal verzió-ablaka) forrása: `apps/web/src/entities/release-note/model/releaseNotes.ts`. A verziószám egyetlen forrása a gyökér `package.json`; a kiadás menete: `docs/WORKFLOW.md` → „Kiadás”. Egy verzió szakasza: `bash scripts/release-notes.sh <verzió>`.
 
-## v0.4 — a `demo`-n, a következő `main` kiadással élesedik
+## v0.4 — 2026-12-13
 
 ### Javítások
 - **Vendégadatok stúdiónként elzárva:** a vendéghez kötött műveletek (mérés, fotó, dokumentum, belső megjegyzés, aláírásra váró dokumentumok, vendég és bérletei lekérése) csak a saját stúdió vendégeire működnek; egy másik stúdió munkatársa nem láthatja és nem módosíthatja őket, és a fotóhoz csak a saját stúdió kezelése választható. (PR #71, #73, #74)
