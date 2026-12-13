@@ -52,7 +52,7 @@ A repó publikus. A futások logjait és artifactjait bármely bejelentkezett Gi
   gh run watch <RUN-ID>
   ```
   A böngészőben: Actions → DB backup → Run workflow.
-- **Mit nézz meg:** a futás összefoglalóján egy táblázat jelenik meg (a táblák és a `_prisma_migrations` sorainak száma a forrásban és a visszaállított példányban, a fő táblák sorszáma, a titkosított fájl SHA-256-ja). Adat vagy kapcsolati sztring nem kerül a logba.
+- **Mit nézz meg:** a futás összefoglalóján egy táblázat jelenik meg (a táblák és a `_prisma_migrations` sorainak száma a forrásban és a visszaállított példányban, a fő táblákról csak az, hogy van-e bennük adat, mert a repó publikus és a sorszám üzleti adat; a titkosított fájl SHA-256-ja). Adat vagy kapcsolati sztring nem kerül a logba.
 - **A futás elbukik, ha:** hiányzik valamelyik titok; a kapcsolat a transaction poolerre mutat; a szerver főverziója nem 17; a `pg_dump` vagy a `pg_restore` hibát ad; a visszaállított táblák vagy migrációk száma eltér a forrásétól; nincs lefutott migráció; vagy a `users` tábla üres.
 - **Értesítés:** sikertelen futásnál a GitHub e-mailt küld annak, aki a workflow-t utoljára módosította (ütemezett futásnál), illetve aki kézzel indította. Ezt a GitHub értesítési beállításai (Settings → Notifications → Actions) szabályozzák.
 
@@ -120,7 +120,7 @@ psql "$TARGET_URL" -c "select count(*) from public._prisma_migrations where fini
 psql "$TARGET_URL" -c "select (select count(*) from public.users) users, (select count(*) from public.guests) guests, (select count(*) from public.visits) visits"
 ```
 
-A migrációk száma egyezzen az `apps/api/prisma/migrations` mappáinak számával (vagy a mentés idején érvényes számmal), a sorszámok a futás összefoglalóján látható értékekkel.
+A migrációk száma egyezzen az `apps/api/prisma/migrations` mappáinak számával (vagy a mentés idején érvényes számmal), a fő táblákban legyen adat (a pontos sorszámot a futás összefoglalója szándékosan nem mutatja).
 
 ### 4.5. Az API átállítása
 

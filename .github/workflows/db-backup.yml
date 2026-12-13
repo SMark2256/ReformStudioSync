@@ -162,6 +162,9 @@ jobs:
                      (select count(*) from public.visits),
                      (select count(*) from public.payments)"')
           read -r tables applied migrations users guests services passes visits payments <<< "$out"
+          # Publikus repó: az üzleti táblák sorszáma (vendégek, befizetések stb.) nem kerül a
+          # logba vagy az összegzésbe, csak az, hogy van-e bennük adat.
+          has() { [ "$1" -gt 0 ] && echo "van adat" || echo "ÜRES"; }
 
           {
             echo "### Adatbázis-mentés $STAMP"
@@ -171,11 +174,11 @@ jobs:
             echo "| táblák (public) | $src_tables | $tables |"
             echo "| _prisma_migrations | $src_migrations | $migrations (ebből lefutott: $applied) |"
             echo
-            echo "Visszaállított sorok: users $users, guests $guests, services $services, guest_passes $passes, visits $visits, payments $payments."
+            echo "Visszaállított táblák: users $(has "$users"), guests $(has "$guests"), services $(has "$services"), guest_passes $(has "$passes"), visits $(has "$visits"), payments $(has "$payments")."
             echo
             echo "Titkosított fájl SHA-256: \`$(cut -d' ' -f1 "$WORK/upload/reformstudio-db-$STAMP.dump.gpg.sha256")\`"
           } >> "$GITHUB_STEP_SUMMARY"
-          echo "táblák $tables/$src_tables, migrációk $migrations/$src_migrations, users $users"
+          echo "táblák $tables/$src_tables, migrációk $migrations/$src_migrations, users $(has "$users")"
 
           fail=0
           [ "$tables" = "$src_tables" ] || { echo "::error::A visszaállított táblák száma ($tables) eltér a forrásétól ($src_tables)."; fail=1; }
