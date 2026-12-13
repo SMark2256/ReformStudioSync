@@ -12,6 +12,7 @@ import {
   PassType,
   PaymentMethod,
   pickCircuitMembershipService,
+  Role,
   ServiceDto,
   womenOnlyAccess,
 } from '@reform/shared';
@@ -311,6 +312,8 @@ export const GuestModal: React.FC<GuestModalProps> = ({
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState<GuestSheetTab>('overview');
   const currentUser = useAuthStore((s) => s.user);
+  // A bérlet hosszabbítása és fagyasztása az adminé (az API is ellenőrzi).
+  const isAdmin = currentUser?.role === Role.ADMIN;
 
   // Basic Info State
   const [lastName, setLastName] = useState('');
@@ -1256,19 +1259,21 @@ export const GuestModal: React.FC<GuestModalProps> = ({
               <SectionTitle>
                 Bérletek ({guest.passes?.length ?? 0} db)
               </SectionTitle>
-              <Field
-                id={id('extendReason')}
-                label="Módosítás indoka"
-                className="w-full sm:w-64"
-              >
-                <Input
+              {isAdmin && (
+                <Field
                   id={id('extendReason')}
-                  data-barcode-ignore
-                  value={extendReason}
-                  onChange={(e) => setExtendReason(e.target.value)}
-                  placeholder="Pl. igazolt hiányzás"
-                />
-              </Field>
+                  label="Módosítás indoka"
+                  className="w-full sm:w-64"
+                >
+                  <Input
+                    id={id('extendReason')}
+                    data-barcode-ignore
+                    value={extendReason}
+                    onChange={(e) => setExtendReason(e.target.value)}
+                    placeholder="Pl. igazolt hiányzás"
+                  />
+                </Field>
+              )}
             </div>
 
             {(guest.passes ?? []).length === 0 && (
@@ -1324,45 +1329,47 @@ export const GuestModal: React.FC<GuestModalProps> = ({
                     )}
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
-                    {!isDayTicket &&
-                      [7, 14, 30].map((days) => (
+                  {isAdmin && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {!isDayTicket &&
+                        [7, 14, 30].map((days) => (
+                          <Button
+                            key={days}
+                            variant="secondary"
+                            size="sm"
+                            aria-label={`${passName} hosszabbítása ${days} nappal`}
+                            onClick={() =>
+                              onExtendPass?.(
+                                pass.id,
+                                days,
+                                extendReason || 'Admin hosszabbítás',
+                              )
+                            }
+                          >
+                            <CalendarPlus aria-hidden strokeWidth={1.75} />+{days}{' '}
+                            nap
+                          </Button>
+                        ))}
+                      {/* Fagyasztani csak érvényes bérletet lehet; a feloldás mindig elérhető. */}
+                      {(pass.isFrozen ||
+                        (!isDayTicket && isPassFreezable(pass.status))) && (
                         <Button
-                          key={days}
                           variant="secondary"
                           size="sm"
-                          aria-label={`${passName} hosszabbítása ${days} nappal`}
                           onClick={() =>
-                            onExtendPass?.(
-                              pass.id,
-                              days,
-                              extendReason || 'Admin hosszabbítás',
-                            )
+                            onToggleFreezePass?.(pass.id, extendReason)
                           }
                         >
-                          <CalendarPlus aria-hidden strokeWidth={1.75} />+{days}{' '}
-                          nap
+                          {pass.isFrozen ? (
+                            <Sun aria-hidden strokeWidth={1.75} />
+                          ) : (
+                            <Snowflake aria-hidden strokeWidth={1.75} />
+                          )}
+                          {pass.isFrozen ? 'Feloldás' : 'Fagyasztás'}
                         </Button>
-                      ))}
-                    {/* Fagyasztani csak érvényes bérletet lehet; a feloldás mindig elérhető. */}
-                    {(pass.isFrozen ||
-                      (!isDayTicket && isPassFreezable(pass.status))) && (
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        onClick={() =>
-                          onToggleFreezePass?.(pass.id, extendReason)
-                        }
-                      >
-                        {pass.isFrozen ? (
-                          <Sun aria-hidden strokeWidth={1.75} />
-                        ) : (
-                          <Snowflake aria-hidden strokeWidth={1.75} />
-                        )}
-                        {pass.isFrozen ? 'Feloldás' : 'Fagyasztás'}
-                      </Button>
-                    )}
-                  </div>
+                      )}
+                    </div>
+                  )}
 
                   <div className="basis-full">
                     <PassArrivals

@@ -114,6 +114,11 @@ function intakeGuestInit(
 /** A mock jogosultság-ellenőrzéséhez: a bejelentkezett munkatárs. */
 const currentUser = () => useAuthStore.getState().user;
 
+/** Demó módban is csak az admin végezheti, amit az API `@Roles(Role.ADMIN)`-nal véd. */
+export function requireMockAdmin(): void {
+  if (currentUser()?.role !== Role.ADMIN) throw appError('AUTH.FORBIDDEN');
+}
+
 function isNetworkError(err: unknown): err is TypeError {
   return err instanceof TypeError && err.message.toLowerCase().includes('fetch');
 }
@@ -206,7 +211,10 @@ export const api = {
         method: 'POST',
         body: JSON.stringify(data),
       },
-      () => mockStudioEngine.createService(data),
+      () => {
+        requireMockAdmin();
+        return mockStudioEngine.createService(data);
+      },
     );
   },
 
@@ -302,7 +310,10 @@ export const api = {
         method: 'POST',
         body: JSON.stringify(data),
       },
-      () => mockStudioEngine.createTemplate(data),
+      () => {
+        requireMockAdmin();
+        return mockStudioEngine.createTemplate(data);
+      },
     );
   },
 
@@ -321,7 +332,10 @@ export const api = {
         method: 'PATCH',
         body: JSON.stringify(data),
       },
-      () => mockStudioEngine.updateTemplate(id, data),
+      () => {
+        requireMockAdmin();
+        return mockStudioEngine.updateTemplate(id, data);
+      },
     );
   },
 
@@ -388,7 +402,10 @@ export const api = {
         method: 'PATCH',
         body: JSON.stringify({ additionalDays, note }),
       },
-      () => mockStudioEngine.extendPass(passId, additionalDays, note),
+      () => {
+        requireMockAdmin();
+        return mockStudioEngine.extendPass(passId, additionalDays, note);
+      },
     );
   },
 
@@ -399,7 +416,10 @@ export const api = {
         method: 'PATCH',
         body: JSON.stringify({ note }),
       },
-      () => mockStudioEngine.toggleFreezePass(passId, note),
+      () => {
+        requireMockAdmin();
+        return mockStudioEngine.toggleFreezePass(passId, note);
+      },
     );
   },
 

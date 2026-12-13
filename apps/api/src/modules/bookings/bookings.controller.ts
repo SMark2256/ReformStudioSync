@@ -12,9 +12,10 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { appError, AuthUserDto, parseTimeOfDay, toStudioDayKey } from '@reform/shared';
+import { appError, AuthUserDto, parseTimeOfDay, Role, toStudioDayKey } from '@reform/shared';
 import { CurrentUser } from '../../common/current-user.decorator';
 import { JwtAuthGuard } from '../../common/jwt-auth.guard';
+import { Roles } from '../../common/roles.decorator';
 import { RolesGuard } from '../../common/roles.guard';
 import {
   CancelBookingDto,
@@ -43,6 +44,11 @@ export function parseIdList(value: string | string[] | undefined): string[] {
     .slice(0, 10);
 }
 
+/**
+ * A nyitvatartás, a foglalási szabályok, a kezelések sorrendje és beállítása, valamint a
+ * munkaszüneti napok csak az adminé; a zárvatartás, a gép letiltása és a napi foglalási
+ * műveletek a recepcióé is.
+ */
 @ApiTags('Időpontfoglalás (recepció)')
 @Controller('bookings')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -93,18 +99,21 @@ export class BookingsController {
   }
 
   @Patch('settings')
+  @Roles(Role.ADMIN)
   @ApiOperation({ summary: 'Nyitvatartás és foglalási korlátok módosítása' })
   updateSettings(@Body() dto: UpdateBookingSettingsDto, @CurrentUser() user: AuthUserDto) {
     return this.bookings.updateSettings(user.studioId, dto, user.id);
   }
 
   @Put('treatments/order')
+  @Roles(Role.ADMIN)
   @ApiOperation({ summary: 'A többkezeléses foglalás sorrendje' })
   reorder(@Body() dto: ReorderTreatmentsDto, @CurrentUser() user: AuthUserDto) {
     return this.bookings.reorderTreatments(user.studioId, dto.treatmentIds, user.id);
   }
 
   @Patch('treatments/:id')
+  @Roles(Role.ADMIN)
   @ApiOperation({ summary: 'Kezelés aktív / online foglalható' })
   updateTreatment(@Param('id') id: string, @Body() dto: UpdateTreatmentDto, @CurrentUser() user: AuthUserDto) {
     return this.bookings.updateTreatment(user.studioId, id, dto, user.id);
@@ -129,12 +138,14 @@ export class BookingsController {
   }
 
   @Put('holidays')
+  @Roles(Role.ADMIN)
   @ApiOperation({ summary: 'Ünnepnap-felülírás (ünnepnapon nyitva, vagy egy nap zárva)' })
   upsertHoliday(@Body() dto: UpsertHolidayOverrideDto, @CurrentUser() user: AuthUserDto) {
     return this.bookings.upsertHolidayOverride(user.studioId, dto, user.id);
   }
 
   @Delete('holidays/:dayKey')
+  @Roles(Role.ADMIN)
   @ApiOperation({ summary: 'Ünnepnap-felülírás törlése' })
   deleteHoliday(@Param('dayKey') dayKey: string, @CurrentUser() user: AuthUserDto) {
     return this.bookings.deleteHolidayOverride(user.studioId, dayKey, user.id);

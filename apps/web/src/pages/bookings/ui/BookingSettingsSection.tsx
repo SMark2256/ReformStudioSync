@@ -8,12 +8,14 @@ import {
   formatTimeOfDay,
   lastStartOf,
   parseTimeOfDay,
+  Role,
 } from '@reform/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp } from 'lucide-react';
 import React, { useEffect, useId, useState } from 'react';
 import { BOOKING_QUERY_KEYS, formatBookingMoment, formatDayKey } from '@/entities/booking';
 import { bookingApi } from '@/shared/api';
+import { useAuthStore } from '@/shared/auth';
 import { handleAppError } from '@/shared/lib/errors';
 import { notify } from '@/shared/lib/notify';
 import {
@@ -64,8 +66,13 @@ const useRefresh = () => {
   return () => void queryClient.invalidateQueries({ queryKey: BOOKING_QUERY_KEYS.all });
 };
 
-/** Foglalási beállítások (TICKET-57): nyitvatartás, korlátok, sorrend, gépek, zárvatartás, ünnepnapok, szinkron. */
+/**
+ * Foglalási beállítások (TICKET-57): nyitvatartás, korlátok, sorrend, gépek, zárvatartás, ünnepnapok, szinkron.
+ * A nyitvatartás, a kezelések és a munkaszüneti napok csak adminnak látszanak (az API is ellenőrzi);
+ * a gépletiltás, a zárvatartás és a szinkron a recepcióé is.
+ */
 export const BookingSettingsSection: React.FC = () => {
+  const isAdmin = useAuthStore((s) => s.user?.role === Role.ADMIN);
   const settings = useQuery({ queryKey: BOOKING_QUERY_KEYS.settings, queryFn: () => bookingApi.getSettings() });
   if (settings.isLoading || !settings.data) {
     return (
@@ -78,13 +85,19 @@ export const BookingSettingsSection: React.FC = () => {
   const bundle = settings.data;
   return (
     <div className="space-y-4 md:space-y-6">
-      <RulesCard settings={bundle.settings} />
-      <div className="grid grid-cols-1 gap-4 md:gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-        <TreatmentsCard treatments={bundle.treatments} />
+      {isAdmin ? (
+        <>
+          <RulesCard settings={bundle.settings} />
+          <div className="grid grid-cols-1 gap-4 md:gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+            <TreatmentsCard treatments={bundle.treatments} />
+            <ResourcesCard bundle={bundle} />
+          </div>
+        </>
+      ) : (
         <ResourcesCard bundle={bundle} />
-      </div>
+      )}
       <ClosuresCard bundle={bundle} />
-      <HolidaysCard bundle={bundle} />
+      {isAdmin && <HolidaysCard bundle={bundle} />}
       <SyncCard />
     </div>
   );
