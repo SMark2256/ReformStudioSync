@@ -175,7 +175,10 @@ export class GuestsService {
     return guests.map((g) => this.mapGuest(g));
   }
 
-  async findOne(id: string, studioId = DEFAULT_STUDIO_ID): Promise<GuestDto> {
+  async findOne(id: string, studioId: string): Promise<GuestDto> {
+    // Előbb a stúdió-ellenőrzés, mert a díjtétel-pótlás ír: idegen stúdió vendégénél semmi ne
+    // keletkezzen. A pótlás a teljes lekérdezés előtt fut, így a friss díjtételek is látszanak.
+    await this.assertGuestInStudio(id, studioId);
     await this.finance.ensureDuesForGuest(id);
     const guest = await this.prisma.guest.findFirst({
       where: { id, studioId },
@@ -193,7 +196,7 @@ export class GuestsService {
 
   async findGuestPasses(
     guestId: string,
-    studioId = DEFAULT_STUDIO_ID,
+    studioId: string,
   ): Promise<GuestPassDto[]> {
     const guest = await this.findOne(guestId, studioId);
     return guest.passes ?? [];
@@ -427,6 +430,19 @@ export class GuestsService {
     }
 
     await this.assertGuestInStudio(guestId, studioId);
+
+    // A kezelés is a saját stúdióé legyen; idegen vagy ismeretlen kezelésnél nincs írás.
+    if (dto.serviceId) {
+      const service = await this.prisma.service.findFirst({
+        where: { id: dto.serviceId, studioId },
+        select: { id: true },
+      });
+      if (!service) {
+        throw appError('COMMON.NOT_FOUND', {
+          message: 'A fotóhoz kiválasztott kezelés nem található.',
+        });
+      }
+    }
 
     const created = await this.prisma.guestPhoto.create({
       data: {
