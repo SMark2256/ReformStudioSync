@@ -109,6 +109,35 @@ export const getJiraIssueUrl = (jiraKey: string): string =>
 
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    id: 'v0.5-guest-booking-self-service',
+    version: '0.5',
+    date: '2026-12-29',
+    kind: 'NEW_FEATURE',
+    title: 'Online foglaló: a vendég a fiókjából módosít és mond le',
+    summary:
+      'A kóddal belépett vendég a foglalásai mellől, a visszaigazoló levél nélkül is módosíthat vagy lemondhat.',
+    details: [
+      'A foglalás melletti „Módosítás vagy lemondás” link a beállított határidőig látszik; utána a recepció tud segíteni.',
+      'A foglalóból megnyitható az adatkezelési tájékoztató. A szöveg egyelőre tervezet, jogi ellenőrzésre vár.',
+    ],
+    link: { type: 'route', path: '/foglalas', label: 'Online foglaló megnyitása' },
+    jiraKey: 'TICKET-57',
+  },
+  {
+    id: 'v0.5-booking-emails-retry',
+    version: '0.5',
+    date: '2026-12-29',
+    kind: 'IMPROVEMENT',
+    title: 'Foglalási levelek: automatikus újraküldés',
+    summary:
+      'Ha egy visszaigazolás, emlékeztető vagy más foglalási levél elsőre nem megy ki, a rendszer magától újrapróbálja.',
+    details: [
+      'A foglalási levelek állapota a Levelezés oldal naplójában látszik; a hibás levél onnan kézzel is újraküldhető.',
+      'Az elkésett levél (például emlékeztető a kezelés kezdete után) már nem megy ki.',
+    ],
+    jiraKey: 'TICKET-57',
+  },
+  {
     id: 'v0.3-booking-settings-admin-only',
     version: '0.4',
     date: '2026-12-13',

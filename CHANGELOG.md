@@ -4,6 +4,13 @@ A verziók a legújabbtól a legrégebbiig. A `demo` ágon gyűlő változások 
 
 ## v0.5 — a `demo`-n, a következő `main` kiadással élesedik
 
+### Új funkciók és oldalak
+- **Foglalás kezelése a vendég fiókjából:** az online foglalón e-mailes kóddal belépett vendég a foglalásai mellől, levél nélkül is módosíthat és lemondhat, a beállított határidőig. (TICKET-57)
+- **Adatkezelési tájékoztató:** az online foglalóból megnyitható, belépés nélkül olvasható oldal (`/adatkezeles`). A szöveg tervezet, jogi ellenőrzésre vár. (TICKET-57)
+
+### Fejlesztések
+- **Megbízhatóbb foglalási levelek:** a visszaigazolás, az emlékeztető, a módosítás, a lemondás és a várólistás ajánlat hibánál magától újraküldődik, és a Levelezés naplójában követhető; az elkésett levél már nem megy ki. (TICKET-57)
+
 ## v0.4 — 2026-12-13
 
 ### Javítások

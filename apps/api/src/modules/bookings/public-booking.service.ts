@@ -303,8 +303,13 @@ export class PublicBookingService {
       lastName: guest.lastName,
       email: guest.email ?? '',
       passes: passDtos,
-      bookings: await this.summaries(rows, settings, now),
+      bookings: this.withManageTokens(await this.summaries(rows, settings, now)),
     };
+  }
+
+  /** A saját foglalások kezelőlinkje: csak a foglalónak vagy a bejelentkezett vendégnek adható ki. */
+  private withManageTokens(summaries: PublicBookingSummaryDto[]): PublicCreatedBookingDto[] {
+    return summaries.map((s) => ({ ...s, manageToken: manageTokenFor(this.secret, s.id) }));
   }
 
   // -------------------------------------------------------------------------
@@ -418,9 +423,7 @@ export class PublicBookingService {
     const summaries = await this.summaries(created.group.bookings, settings, now);
     return {
       groupId: created.group.groupId,
-      bookings: summaries.map(
-        (s): PublicCreatedBookingDto => ({ ...s, manageToken: manageTokenFor(this.secret, s.id) }),
-      ),
+      bookings: this.withManageTokens(summaries),
       // A bérletadat személyes adat: csak a bejelentkezett vendég látja.
       passWarnings: sessionGuest
         ? created.treatments.flatMap((t) => {

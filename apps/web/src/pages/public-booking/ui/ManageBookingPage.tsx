@@ -1,9 +1,10 @@
 import { BookingStatus, toAppError, toStudioDayKey } from '@reform/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import React, { useEffect, useId, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { BookingStatusBadge, formatBookingMoment, formatBookingTime, SlotPicker } from '@/entities/booking';
 import { bookingApi } from '@/shared/api';
+import { PUBLIC_BOOKING_ROUTES } from '@/shared/config';
 import { notify } from '@/shared/lib/notify';
 import {
   Alert,
@@ -23,8 +24,9 @@ import {
 import { PublicLayout } from './PublicLayout';
 
 /**
- * Foglalás kezelése a levélben kapott linkkel (`/foglalas/kezeles/:token`): áthelyezés és
- * lemondás a kezdés előtt legalább 24 órával. A link csak ezt az egy foglalást mutatja.
+ * Foglalás kezelése a levélben kapott vagy a vendég fiókjából nyitott linkkel
+ * (`/foglalas/kezeles/:token`): áthelyezés és lemondás a kezdés előtt legalább 24 órával. A link
+ * csak ezt az egy foglalást mutatja.
  */
 export const ManageBookingPage: React.FC = () => {
   const { token = '' } = useParams();
@@ -50,8 +52,11 @@ export const ManageBookingPage: React.FC = () => {
     enabled: rescheduling && Boolean(dayKey),
   });
 
-  const update = (next: Awaited<ReturnType<typeof bookingApi.getManagedBooking>>) =>
+  const update = (next: Awaited<ReturnType<typeof bookingApi.getManagedBooking>>) => {
     queryClient.setQueryData(['public-booking', 'manage', token], next);
+    // A bejelentkezett vendég foglaláslistája is frissüljön, amikor visszalép.
+    void queryClient.invalidateQueries({ queryKey: ['public-booking', 'profile'] });
+  };
 
   const reschedule = useMutation({
     mutationFn: () => bookingApi.rescheduleManagedBooking(token, startsAt),
@@ -165,6 +170,12 @@ export const ManageBookingPage: React.FC = () => {
           )}
         </Card>
       )}
+      <Link
+        className="inline-block text-[13px] text-primary-text underline underline-offset-[3px]"
+        to={PUBLIC_BOOKING_ROUTES.book}
+      >
+        Vissza az időpontfoglaláshoz
+      </Link>
     </PublicLayout>
   );
 };

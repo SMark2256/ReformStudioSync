@@ -22,9 +22,18 @@ export enum EmailAutomationKind {
   NAME_DAY = 'NAME_DAY',
 }
 
+/** Foglalási levelek a kimenő sorban (TICKET-57). A vendég belépőkódja nem sorból, azonnal megy ki. */
+export type BookingEmailMessageType =
+  | 'BOOKING_CONFIRMATION'
+  | 'BOOKING_REMINDER'
+  | 'BOOKING_RESCHEDULED'
+  | 'BOOKING_CANCELLED'
+  | 'BOOKING_WAITLIST_OFFER';
+
 /** A levél forrása (`message_logs.message_type`); a régi sorokban szabad szöveg is lehet. */
 export type EmailMessageType =
   | `${EmailAutomationKind}`
+  | BookingEmailMessageType
   /** Egyéni levél a vendégadatlapról. */
   | 'MANUAL'
   /** Csoportos küldés. */
@@ -38,7 +47,8 @@ export type EmailMessageType =
  * - a születés- és névnapi köszöntő nem szükséges a szolgáltatáshoz → marketing;
  * - a csoportos küldés mindig marketing (hírlevél, ajánlat), csak hozzájárulással;
  * - az egyéni levél egy vendégnek, egy munkatárstól (válasz, egyeztetés) → tranzakciós;
- * - a tesztlevél a munkatárs saját címére megy → tranzakciós.
+ * - a tesztlevél a munkatárs saját címére megy → tranzakciós;
+ * - a foglalási levelek a szolgáltatáshoz tartoznak → tranzakciós.
  */
 export function emailCategoryFor(type: EmailMessageType): EmailCategory {
   switch (type) {

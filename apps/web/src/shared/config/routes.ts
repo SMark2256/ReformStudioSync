@@ -20,6 +20,7 @@ export const PUBLIC_BOOKING_ROUTES = {
   book: '/foglalas',
   manage: '/foglalas/kezeles/:token',
   waitlistOffer: '/foglalas/varolista/:token',
+  privacy: '/adatkezeles',
 } as const;
 
 export type AppRouteKey = keyof typeof APP_ROUTES;

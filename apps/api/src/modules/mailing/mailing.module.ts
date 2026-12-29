@@ -20,6 +20,6 @@ import { UnsubscribeController } from './unsubscribe.controller';
     EmailConsentService,
     MailingScheduler,
   ],
-  exports: [EmailAutomationsService],
+  exports: [EmailAutomationsService, MailOutboxService],
 })
 export class MailingModule {}

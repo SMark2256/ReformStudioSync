@@ -376,7 +376,10 @@ export interface PublicBookingSummaryDto {
 }
 
 export interface PublicCreatedBookingDto extends PublicBookingSummaryDto {
-  /** Az egyszer megjelenő kezelőlink tokenje (`/foglalas/kezeles/:token`); a szerveren csak a hash-e van. */
+  /**
+   * A kezelőlink tokenje (`/foglalas/kezeles/:token`); a szerveren csak a hash-e van. Foglaláskor és
+   * a bejelentkezett vendég profiljában jelenik meg.
+   */
   manageToken: string;
 }
 
@@ -405,7 +408,7 @@ export interface GuestBookingProfileDto {
   lastName: string;
   email: string;
   passes: GuestPassSummaryDto[];
-  bookings: PublicBookingSummaryDto[];
+  bookings: PublicCreatedBookingDto[];
 }
 
 export interface GuestLoginResponseDto {

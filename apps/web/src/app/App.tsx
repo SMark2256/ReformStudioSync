@@ -16,6 +16,7 @@ import { MonitorPage } from '@/pages/monitor';
 import { MonitorsPage } from '@/pages/monitors';
 import {
   ManageBookingPage,
+  PrivacyNoticePage,
   PublicBookingPage,
   WaitlistOfferPage,
 } from '@/pages/public-booking';
@@ -118,6 +119,7 @@ export const App: React.FC = () => {
           path={PUBLIC_BOOKING_ROUTES.waitlistOffer}
           element={<WaitlistOfferPage />}
         />
+        <Route path={PUBLIC_BOOKING_ROUTES.privacy} element={<PrivacyNoticePage />} />
         <Route
           path="/tablet"
           element={

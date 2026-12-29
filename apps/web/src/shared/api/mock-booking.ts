@@ -1229,7 +1229,7 @@ class MockBookingEngine {
       bookings: state.bookings
         .filter((b) => b.guestId === guest.id && new Date(b.startsAt).getTime() >= since)
         .sort((a, b) => a.startsAt.localeCompare(b.startsAt))
-        .map((b) => this.summary(state, b, now)),
+        .map((b) => ({ ...this.summary(state, b, now), manageToken: b.manageToken })),
     };
   }
 
