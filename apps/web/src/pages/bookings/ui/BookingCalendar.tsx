@@ -4,6 +4,7 @@ import {
   BookingStatus,
   DAY_CLOSED_REASON_LABELS,
   formatTimeOfDay,
+  parseDayKey,
   toStudioDayKey,
 } from '@reform/shared';
 import { AlertTriangle } from 'lucide-react';
@@ -26,6 +27,8 @@ const STATUS_CLASS: Record<BookingStatus, string> = {
 export interface CalendarColumn {
   key: string;
   label: string;
+  /** Mobilon ez látszik a `label` helyett (keskeny oszlop). */
+  shortLabel?: string;
   sublabel?: string;
   dayKey: string;
   resourceId: string;
@@ -141,7 +144,16 @@ const CalendarColumnView: React.FC<ColumnViewProps> = ({
       <div
         className={cn('flex h-12 flex-col justify-center border-b border-border', fitWidth ? 'px-1 md:px-2' : 'px-2')}
       >
-        <h3 className="truncate text-[13px] font-semibold text-foreground">{column.label}</h3>
+        <h3 className="truncate text-[13px] font-semibold text-foreground">
+          {column.shortLabel ? (
+            <>
+              <span className="md:hidden">{column.shortLabel}</span>
+              <span className="hidden md:inline">{column.label}</span>
+            </>
+          ) : (
+            column.label
+          )}
+        </h3>
         {column.sublabel && <p className="truncate text-xs text-muted-foreground">{column.sublabel}</p>}
       </div>
       <div className="relative" style={{ height }}>
@@ -281,6 +293,7 @@ export function weekColumns(data: BookingCalendarDto, resourceId: string, dayKey
   return dayKeys.map((dayKey) => ({
     key: `${dayKey}:${resourceId}`,
     label: formatDayKey(dayKey, false),
+    shortLabel: `${parseDayKey(dayKey).day}.`,
     sublabel: formatWeekday(dayKey),
     dayKey,
     resourceId,
