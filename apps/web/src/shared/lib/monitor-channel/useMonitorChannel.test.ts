@@ -102,6 +102,26 @@ afterEach(() => {
 });
 
 describe('useMonitorChannel: TICKET-29', () => {
+  it.each(['socket', 'local'])('TICKET-79 – egyszer köszön, ha az első csatorna %s', (source) => {
+    const onMonitorCheckIn = vi.fn();
+    renderChannel({ displayOnly: true, onMonitorCheckIn });
+    const payload: MonitorCheckInPayload = {
+      status: 'SUCCESS', displayName: 'Kovács Anna', warnings: [], timestamp: new Date().toISOString(),
+    };
+    const local = (result: MonitorCheckInPayload) => act(() => {
+      FakeBroadcastChannel.instances[0].onmessage?.(new MessageEvent('message', {
+        data: { type: 'CHECKIN_RESULT', payload: result },
+      }));
+    });
+    const socket = (result: MonitorCheckInPayload) => fire(SOCKET_EVENTS.MONITOR_CHECKIN_RESULT, result);
+    const [first, second] = source === 'socket' ? [socket, local] : [local, socket];
+    first(payload);
+    first({ ...payload, displayName: 'Másik vendég' });
+    second({ ...payload });
+    expect(onMonitorCheckIn).toHaveBeenCalledTimes(2);
+    expect(onMonitorCheckIn).toHaveBeenLastCalledWith(expect.objectContaining({ displayName: 'Másik vendég' }));
+  });
+
   it('új inline opciókkal újrarenderelve sem nyit új socketet', () => {
     const { rerender } = renderChannel({ onCheckInResult: () => {} });
     for (let i = 0; i < 5; i += 1) {

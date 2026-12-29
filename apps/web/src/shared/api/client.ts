@@ -2,7 +2,7 @@ import {
   appError,
   CheckInResultPayload,
   CheckInRevokedPayload,
-  CheckInStatus,
+  shouldAnnounceCheckIn,
   DailyFinanceSummaryDto,
   CheckInOverrideRequestDto,
   DeductPassUsageRequestDto,
@@ -156,6 +156,23 @@ export async function request<T>(
     }
     throw err;
   }
+}
+
+/** A demómotor maga küld helyi eseményt, az API-választ itt továbbítjuk. */
+async function postCheckIn(path: string, data: object, fallback: () => CheckInResultPayload) {
+  let local = false;
+  const result = await request<CheckInResultPayload>(
+    path,
+    { method: 'POST', body: JSON.stringify(data) },
+    () => {
+      local = true;
+      return fallback();
+    },
+  );
+  if (!local && shouldAnnounceCheckIn(result)) {
+    broadcastToLocalMonitors({ type: 'CHECKIN_RESULT', payload: result });
+  }
+  return result;
 }
 
 export const api = {
@@ -361,17 +378,7 @@ export const api = {
   deductPassUsage(
     data: DeductPassUsageRequestDto,
   ): Promise<CheckInResultPayload> {
-    return request<CheckInResultPayload>(
-      '/pass-usages',
-      {
-        method: 'POST',
-        body: JSON.stringify(data),
-      },
-      () => mockStudioEngine.deductPassUsage(data),
-    ).then((res) => {
-      broadcastToLocalMonitors({ type: 'CHECKIN_RESULT', payload: res });
-      return res;
-    });
+    return postCheckIn('/pass-usages', data, () => mockStudioEngine.deductPassUsage(data));
   },
 
   reversePassUsage(
@@ -433,20 +440,7 @@ export const api = {
       idempotencyKey?: string;
     } & CheckInOverrideRequestDto,
   ): Promise<CheckInResultPayload> {
-    return request<CheckInResultPayload>(
-      '/checkins',
-      {
-        method: 'POST',
-        body: JSON.stringify(data),
-      },
-      () => mockStudioEngine.scanCheckIn(data),
-    ).then((res) => {
-      // Kezelésválasztásnál nincs belépés, a monitor sem kap eseményt (TICKET-39).
-      if (res.status !== CheckInStatus.TREATMENT_SELECTION_REQUIRED) {
-        broadcastToLocalMonitors({ type: 'CHECKIN_RESULT', payload: res });
-      }
-      return res;
-    });
+    return postCheckIn('/checkins', data, () => mockStudioEngine.scanCheckIn(data));
   },
 
   revokeCheckIn(

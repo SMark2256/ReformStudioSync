@@ -75,15 +75,14 @@ function createDb() {
   });
 
   const tx: any = {
+    $queryRaw: async (_sql: TemplateStringsArray, studioId: string, barcode: string) =>
+      t.guests.filter((g) => g.studioId === studioId && g.barcode === barcode)
+        .map((g) => ({ id: g.id, scannedAt: new Date() })),
     guest: {
       findFirst: async ({ where }: any) =>
         t.guests.find((g) => matches(g, where)) ?? null,
       findUnique: async ({ where }: any) => {
-        const g = t.guests.find(
-          (x) =>
-            x.studioId === where.studioId_barcode.studioId &&
-            x.barcode === where.studioId_barcode.barcode,
-        );
+        const g = t.guests.find((x) => x.id === where.id);
         if (!g) return null;
         return {
           ...g,

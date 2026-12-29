@@ -14,6 +14,7 @@ A verziók a legújabbtól a legrégebbiig. A `demo` ágon gyűlő változások 
 
 ### Javítások
 - **Vendégválasztás befizetés, levonás és beléptetés előtt:** beolvasás nélkül a Befizetés és az Alkalom levonása ablak üres vendégválasztóval nyílik, a Beléptetés gyorsgomb pedig a kódmezőbe lép; eddig a lista első vendégét választották. Az adatlapról is indítható befizetés és levonás. (TICKET-71)
+- **Egy belépés, egy üdvözlés:** ugyanazon kártya egyidejű beolvasásaiból egy látogatás rögzül, és a monitor egyszer köszön; az offline sor ismételt beküldése sem duplázza a belépést. (TICKET-79)
 
 ## v0.4 — 2026-12-13
 

@@ -67,6 +67,7 @@ describe('Beléptetés tartozással és kivételes beengedés (TICKET-15)', () =
 
   beforeEach(() => {
     txMock = {
+      $queryRaw: vi.fn(async () => [{ id: 'guest-1', scannedAt: new Date() }]),
       loggedCheckIn: {
         findUnique: vi.fn().mockResolvedValue(null),
         findFirst: vi.fn().mockResolvedValue(null),
@@ -228,6 +229,7 @@ describe('Beléptetés tartozással és kivételes beengedés (TICKET-15)', () =
     it('dupla kattintás (ugyanaz az idempotencyKey): nincs második belépés és audit', async () => {
       txMock.loggedCheckIn.findUnique.mockResolvedValue({
         id: 'checkin-1',
+        studioId: 'default-studio',
         guestId: 'guest-1',
         status: 'SUCCESS',
         visitType: 'CIRCUIT_TRAINING',

@@ -68,6 +68,8 @@ export interface TreatmentSelectionOption {
 
 export interface CheckInResultPayload {
   checkInId?: string;
+  /** Korábbi kérés eredménye. A helyi monitoron sem indít új üdvözlést. */
+  replayed?: boolean;
   usageId?: string;
   mode?: MonitorEventMode;
   status: CheckInStatus;
@@ -117,6 +119,12 @@ export interface CheckInResultPayload {
   /** Csak `TREATMENT_SELECTION_REQUIRED` esetén: a választható bérletek, a leghamarabb lejáró elöl. */
   treatmentOptions?: TreatmentSelectionOption[];
   timestamp: string;
+}
+
+/** Csak az új belépést és az új elutasítást jelezzük a vendégnek. */
+export function shouldAnnounceCheckIn(result: CheckInResultPayload): boolean {
+  return !result.replayed &&
+    (result.status === CheckInStatus.SUCCESS || result.status === CheckInStatus.DENIED);
 }
 
 export interface CheckInRevokedPayload {

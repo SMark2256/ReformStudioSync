@@ -148,9 +148,26 @@ export function useMonitorChannel(options: UseMonitorChannelOptions = {}) {
     latestRef.current.options.onCheckInRevoked?.(payload);
   }, []);
 
-  const handleMonitorCheckIn = useCallback((payload: MonitorCheckInPayload) => {
-    latestRef.current.options.onMonitorCheckIn?.(payload);
-  }, []);
+  // Azonos gépen ugyanaz a szűkített üdvözlés mindkét úton megérkezhet.
+  // Csak a másik csatorna párját nyeljük el, vendégazonosítót nem továbbítunk.
+  const unmatched = useRef<{ source: 'local' | 'socket'; message: string }[]>([]);
+  const handleMonitorCheckIn = useCallback(
+    (payload: MonitorCheckInPayload, source: 'local' | 'socket') => {
+      if (payload.status === 'SUCCESS') {
+        const message = JSON.stringify(payload);
+        const pending = unmatched.current;
+        const pair = pending.findIndex((p) => p.source !== source && p.message === message);
+        if (pair !== -1) {
+          pending.splice(pair, 1);
+          return;
+        }
+        pending.push({ source, message });
+        if (pending.length > 32) pending.shift();
+      }
+      latestRef.current.options.onMonitorCheckIn?.(payload);
+    },
+    [],
+  );
 
   const handleMonitorRevoked = useCallback(
     (payload: MonitorCheckInRevokedPayload) => {
@@ -199,7 +216,7 @@ export function useMonitorChannel(options: UseMonitorChannelOptions = {}) {
 
     channel.onmessage = (event: MessageEvent<LocalMonitorMessage>) => {
       if (event.data?.type === 'CHECKIN_RESULT') {
-        handleMonitorCheckIn(event.data.payload);
+        handleMonitorCheckIn(event.data.payload, 'local');
       } else if (event.data?.type === 'CHECKIN_REVOKED') {
         handleMonitorRevoked(event.data.payload);
       } else if (event.data?.type === 'TEST_PING') {
@@ -289,7 +306,7 @@ export function useMonitorChannel(options: UseMonitorChannelOptions = {}) {
       socket.on(
         SOCKET_EVENTS.MONITOR_CHECKIN_RESULT,
         (payload: MonitorCheckInPayload) => {
-          handleMonitorCheckIn(payload);
+          handleMonitorCheckIn(payload, 'socket');
         },
       );
       socket.on(

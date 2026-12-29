@@ -109,6 +109,16 @@ export const getJiraIssueUrl = (jiraKey: string): string =>
 
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    id: 'v0.5-check-in-duplicate-scan',
+    version: '0.5',
+    date: '2026-12-29',
+    kind: 'FIX',
+    title: 'Egy belépés, egy üdvözlés',
+    summary:
+      'Ha ugyanazt a kártyát egyszerre többször olvassátok be, csak egy látogatás rögzül, és a monitor egyszer köszönti a vendéget. Az offline várólista ismételt beküldése sem duplázza meg a belépést.',
+    jiraKey: 'TICKET-79',
+  },
+  {
     id: 'v0.5-guest-quick-actions',
     version: '0.5',
     date: '2026-12-29',

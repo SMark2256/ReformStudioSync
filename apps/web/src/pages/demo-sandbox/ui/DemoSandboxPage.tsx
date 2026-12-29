@@ -8,6 +8,7 @@ import {
   MonitorCheckInRevokedPayload,
   PassType,
   PaymentMethod,
+  shouldAnnounceCheckIn,
   toMonitorPayload,
   toMonitorRevokedPayload,
   TreatmentSelectionOption,
@@ -187,6 +188,7 @@ export const DemoSandboxPage: React.FC = () => {
     : null;
 
   const showOnEmbeddedMonitor = useCallback((payload: CheckInResultPayload) => {
+    if (!shouldAnnounceCheckIn(payload)) return;
     if (monitorTimerRef.current) window.clearTimeout(monitorTimerRef.current);
     setRevokedBanner(null);
     setMonitorResult(toMonitorPayload(payload));
@@ -275,7 +277,6 @@ export const DemoSandboxPage: React.FC = () => {
         }
         recordCheckInResult(result);
         broadcastToScannerChannel({ type: 'CHECKIN_RESULT', payload: result });
-        showOnEmbeddedMonitor(result);
         notify.checkInResult(result, {
           onRevoke: (chkId) => handleRevokeCheckIn(chkId),
           onForceDuplicate: (code) =>
@@ -303,7 +304,6 @@ export const DemoSandboxPage: React.FC = () => {
       isOnline,
       enqueueScan,
       recordCheckInResult,
-      showOnEmbeddedMonitor,
       handleRevokeCheckIn,
       forceRender,
     ],
@@ -342,9 +342,7 @@ export const DemoSandboxPage: React.FC = () => {
     const res = mockStudioEngine.syncOfflineScans(offlineQueue);
     clearQueue();
     setOnline(true);
-    const recorded = res.results.filter(
-      (r) => r.status !== CheckInStatus.TREATMENT_SELECTION_REQUIRED,
-    );
+    const recorded = res.results.filter(shouldAnnounceCheckIn);
     if (recorded.length > 0) {
       showOnEmbeddedMonitor(recorded[recorded.length - 1]);
     }

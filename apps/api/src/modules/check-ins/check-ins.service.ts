@@ -18,6 +18,7 @@ import {
   PassType,
   resolveCheckInAccess,
   ServiceCategory,
+  shouldAnnounceCheckIn,
   summarizePassDebts,
   VisitType,
   womenOnlyAccess,
@@ -109,7 +110,19 @@ export class CheckInsService {
     const now = new Date();
     const overrideReason = requireOverrideReason(dto);
 
-    const resultPayload = await this.prisma.$transaction(async (tx) => {
+    const resultPayload: CheckInResultPayload = await this.prisma.$transaction(async (tx) => {
+      // A kulcs és az előző siker olvasása is a vendégsor zárolása után történjen.
+      // READ COMMITTED mellett ekkor már látszik az előttünk véglegesített belépés.
+      const [locked] = await tx.$queryRaw<{ id: string; scannedAt: Date }[]>`
+        SELECT id, CURRENT_TIMESTAMP AS "scannedAt" FROM guests
+        WHERE studio_id = ${studioId} AND barcode = ${barcode}
+        FOR UPDATE`;
+      if (!locked) {
+        throw appError('CHECKIN.GUEST_NOT_FOUND', {
+          message: `Nem található aktív vendég a(z) "${barcode}" vonalkóddal.`,
+        });
+      }
+
       if (dto.idempotencyKey) {
         const existingByKey = await tx.loggedCheckIn.findUnique({
           where: { idempotencyKey: dto.idempotencyKey },
@@ -133,8 +146,12 @@ export class CheckInsService {
         });
 
         if (existingByKey) {
+          if (existingByKey.studioId !== studioId || existingByKey.guestId !== locked.id) {
+            throw appError('COMMON.CONFLICT');
+          }
           // A korábbi belépés szövege és kategóriája (TICKET-43).
           return {
+            replayed: true,
             checkInId: existingByKey.id,
             ...priorCheckInGreeting(
               existingByKey,
@@ -147,7 +164,8 @@ export class CheckInsService {
             passName: existingByKey.guestPass?.passTemplate?.name,
             passType: existingByKey.guestPass?.type as unknown as PassType,
             remainingPasses:
-              existingByKey.guestPass?.type === 'TIME_BASED'
+              existingByKey.guestPass?.type === 'TIME_BASED' ||
+              (!existingByKey.guestPass && existingByKey.visitType === 'CIRCUIT_TRAINING')
                 ? ('Korlátlan' as const)
                 : (existingByKey.guestPass?.remainingPasses ?? 0),
             totalPasses: existingByKey.guestPass?.totalPasses ?? null,
@@ -163,12 +181,7 @@ export class CheckInsService {
       }
 
       const guest = await tx.guest.findUnique({
-        where: {
-          studioId_barcode: {
-            studioId,
-            barcode,
-          },
-        },
+        where: { id: locked.id },
         include: {
           passes: {
             include: { passTemplate: true, service: true, ...PASS_DEBT_INCLUDE },
@@ -193,7 +206,7 @@ export class CheckInsService {
       // 10 másodperces dupla leolvasás védelem
       if (!dto.forceDuplicate) {
         const cooldownSince = new Date(
-          now.getTime() - DUPLICATE_SCAN_COOLDOWN_SECONDS * 1000,
+          locked.scannedAt.getTime() - DUPLICATE_SCAN_COOLDOWN_SECONDS * 1000,
         );
         const recentCheckIn = await tx.loggedCheckIn.findFirst({
           where: {
@@ -215,9 +228,25 @@ export class CheckInsService {
         });
 
         if (recentCheckIn) {
+          const reason = `${guestFullName} már beléptetve az elmúlt ${DUPLICATE_SCAN_COOLDOWN_SECONDS} másodpercben (nem történt újabb levonás).`;
+          // A puffer külön kulcsú második tétele későbbi újraküldéskor se váljon belépéssé.
+          const duplicate = dto.idempotencyKey
+            ? await tx.loggedCheckIn.create({
+                data: {
+                  studioId,
+                  guestId: guest.id,
+                  userId: staffUserId,
+                  guestPassId: recentCheckIn.guestPassId,
+                  visitType: recentCheckIn.visitType,
+                  status: 'DUPLICATE_SCAN',
+                  idempotencyKey: dto.idempotencyKey,
+                  reason,
+                },
+              })
+            : null;
           // A korábbi belépés szövege és kategóriája, nem égetett köredzés (TICKET-43).
           return {
-            checkInId: recentCheckIn.id,
+            checkInId: duplicate?.id ?? recentCheckIn.id,
             ...priorCheckInGreeting(recentCheckIn, guest.memberships),
             status: CheckInStatus.DUPLICATE_SCAN,
             guestId: guest.id,
@@ -226,13 +255,14 @@ export class CheckInsService {
             passName: recentCheckIn.guestPass?.passTemplate?.name,
             passType: recentCheckIn.guestPass?.type as unknown as PassType,
             remainingPasses:
-              recentCheckIn.guestPass?.type === 'TIME_BASED'
+              recentCheckIn.guestPass?.type === 'TIME_BASED' ||
+              (!recentCheckIn.guestPass && recentCheckIn.visitType === 'CIRCUIT_TRAINING')
                 ? ('Korlátlan' as const)
                 : (recentCheckIn.guestPass?.remainingPasses ?? 0),
             totalPasses: recentCheckIn.guestPass?.totalPasses ?? null,
             expirationDate:
               recentCheckIn.guestPass?.expirationDate.toISOString() ?? null,
-            reason: `${guestFullName} már beléptetve az elmúlt ${DUPLICATE_SCAN_COOLDOWN_SECONDS} másodpercben (nem történt újabb levonás).`,
+            reason,
             warnings: [],
             suggestedRenewalTemplateId:
               recentCheckIn.guestPass?.passTemplateId ?? null,
@@ -460,15 +490,11 @@ export class CheckInsService {
         suggestedRenewalTemplateId: lastKnownPass?.passTemplateId ?? null,
         timestamp: now.toISOString(),
       } satisfies CheckInResultPayload;
-    });
+    }, { isolationLevel: 'ReadCommitted' });
 
-    if (
-      resultPayload.status === CheckInStatus.TREATMENT_SELECTION_REQUIRED
-    ) {
-      return resultPayload;
+    if (shouldAnnounceCheckIn(resultPayload)) {
+      this.monitorGateway.emitCheckInResult(resultPayload, studioId);
     }
-
-    this.monitorGateway.emitCheckInResult(resultPayload, studioId);
 
     return resultPayload;
   }
