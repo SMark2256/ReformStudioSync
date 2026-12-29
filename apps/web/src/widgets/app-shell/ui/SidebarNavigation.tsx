@@ -1,7 +1,7 @@
 import { FlaskConical, Megaphone, type LucideIcon } from 'lucide-react';
 import React from 'react';
 import { NavLink } from 'react-router-dom';
-import { APP_ROUTES, type AppRouteKey } from '@/shared/config';
+import { APP_ROUTES, isBetaBuild, type AppRouteKey } from '@/shared/config';
 import { openGuestMonitorWindow } from '@/shared/lib/monitor-channel';
 import { cn } from '@/shared/lib/utils';
 import { SidebarItem } from '@/shared/ui';
@@ -135,7 +135,7 @@ interface SidebarNavigationProps {
   onItemSelect?: () => void;
 }
 
-// Főmenü (UI-specifikáció 4.2): a szakaszok, alul az Újdonságok és a Demó mód.
+// Főmenü (UI-specifikáció 4.2): a szakaszok, alul az Újdonságok és (a béta kivételével) a Demó mód.
 export const SidebarNavigation: React.FC<SidebarNavigationProps> = ({
   isVisuallyExpanded,
   newsCount,
@@ -172,12 +172,14 @@ export const SidebarNavigation: React.FC<SidebarNavigationProps> = ({
         isVisuallyExpanded={isVisuallyExpanded}
         onSelect={onItemSelect}
       />
-      <NavItem
-        route="demo"
-        icon={FlaskConical}
-        isVisuallyExpanded={isVisuallyExpanded}
-        onSelect={onItemSelect}
-      />
+      {!isBetaBuild() && (
+        <NavItem
+          route="demo"
+          icon={FlaskConical}
+          isVisuallyExpanded={isVisuallyExpanded}
+          onSelect={onItemSelect}
+        />
+      )}
     </ul>
   </nav>
 );

@@ -1,4 +1,4 @@
-# CI (TICKET-12): minőségellenőrzés minden PR-on és pushon a demo / main ágra.
+# CI (TICKET-12): minőségellenőrzés minden PR-on és pushon a demo / beta / main ágra.
 #
 # A `gate` job ugyanazt a `gate.sh`-t futtatja, mint a helyi ellenőrzés, így a lépéslista
 # egy helyen él. A hibás lépés neve annotációként látszik a futás összefoglalóján.
@@ -9,9 +9,9 @@ name: CI
 
 on:
   pull_request:
-    branches: [demo, main]
+    branches: [demo, beta, main]
   push:
-    branches: [demo, main]
+    branches: [demo, beta, main]
   workflow_dispatch:
 
 concurrency:

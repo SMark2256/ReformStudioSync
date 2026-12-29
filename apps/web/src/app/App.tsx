@@ -34,6 +34,7 @@ import { useIntakeGuestStore } from '@/shared/auth';
 import {
   APP_RELEASE_VERSION,
   APP_ROUTES,
+  isBetaBuild,
   PUBLIC_BOOKING_ROUTES,
   TABLET_INTAKE_PATH,
 } from '@/shared/config';
@@ -92,7 +93,9 @@ export const App: React.FC = () => {
           ))}
           <Route path={APP_ROUTES.bookings.path} element={<BookingsPage />} />
           <Route path={APP_ROUTES.intake.path} element={<GuestIntakePage />} />
-          <Route path={APP_ROUTES.demo.path} element={<DemoSandboxPage />} />
+          {!isBetaBuild() && (
+            <Route path={APP_ROUTES.demo.path} element={<DemoSandboxPage />} />
+          )}
           <Route path={APP_ROUTES.monitors.path} element={<MonitorsPage />} />
           <Route path={APP_ROUTES.mailing.path} element={<MailingPage />} />
           <Route

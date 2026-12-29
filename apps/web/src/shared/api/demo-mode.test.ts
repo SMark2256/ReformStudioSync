@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { isTestEnvironment } from './demo-mode';
+import { isDemoMode, isTestEnvironment } from './demo-mode';
 
 // TICKET-49: a recepció tesztkártyái csak tesztkörnyezetben látszanak.
 describe('isTestEnvironment', () => {
@@ -34,6 +34,18 @@ describe('isTestEnvironment', () => {
     expect(isTestEnvironment('reformstudiosync.devdemos.workers.dev')).toBe(
       true,
     );
+  });
+
+  it('a bétában sehol nincs tesztkártya, és a /demo cím sem kapcsol demó módba (TICKET-76)', () => {
+    vi.stubEnv('VITE_BETA', 'true');
+    window.history.pushState(null, '', '/demo');
+    expect(isDemoMode()).toBe(false);
+    expect(isTestEnvironment('demo-reformstudiosync.devdemos.workers.dev')).toBe(false);
+    expect(isTestEnvironment('localhost')).toBe(false);
+
+    vi.stubEnv('VITE_BETA', 'false');
+    expect(isDemoMode()).toBe(true);
+    window.history.pushState(null, '', '/');
   });
 
   it('host nélkül az aktuális oldal hostját nézi (jsdom: localhost)', () => {
