@@ -39,6 +39,8 @@ export interface OutboxItem {
   batchId?: string | null;
   /** Dupla küldés kizárása (egyedi); ugyanazzal a kulccsal a második sor nem jön létre. */
   dedupeKey?: string | null;
+  /** Eddig van értelme kiküldeni; utána a levél nem megy ki, hibásként zárul. */
+  expiresAt?: Date | null;
   createdById?: string | null;
 }
 
@@ -88,6 +90,7 @@ function toCreateData(item: OutboxItem): Prisma.MessageLogCreateManyInput {
     templateName: item.templateName ?? null,
     batchId: item.batchId ?? null,
     dedupeKey: item.dedupeKey ?? null,
+    expiresAt: item.expiresAt ?? null,
     createdById: item.createdById ?? null,
   };
 }
@@ -97,6 +100,11 @@ function describeSendError(err: unknown): string {
     return 'A levélküldő szolgáltatás (SendPulse) nem érhető el, vagy nem fogadta a levelet.';
   }
   return err instanceof Error && err.message ? err.message : 'Ismeretlen hiba a küldéskor.';
+}
+
+/** A foglalási levél kezelőlinket tartalmaz, ezért a törzse csak a kiküldésig marad meg. */
+function clearsBodyAfterSend(messageType: string): boolean {
+  return messageType.startsWith('BOOKING_');
 }
 
 const budapestTime = new Intl.DateTimeFormat('hu-HU', {
@@ -211,6 +219,18 @@ export class MailOutboxService {
     });
     if (claim.count !== 1) return false;
 
+    // Elkésett levél (pl. emlékeztető a kezdés után): már csak félrevezetné a vendéget.
+    if (row.expiresAt && row.expiresAt <= now) {
+      await this.prisma.messageLog.update({
+        where: { id: row.id },
+        data: {
+          status: MessageStatus.FAILED,
+          errorDetails: 'A levél elkésett, ezért már nem ment ki.',
+        },
+      });
+      return false;
+    }
+
     // Marketing levél: a hozzájárulás a küldés pillanatában is kell (közben leiratkozhatott).
     if (row.category === EmailCategory.MARKETING) {
       const guest = row.guestId
@@ -255,7 +275,12 @@ export class MailOutboxService {
 
     await this.prisma.messageLog.update({
       where: { id: row.id },
-      data: { status: MessageStatus.SENT, sentAt: new Date(), errorDetails: null },
+      data: {
+        status: MessageStatus.SENT,
+        sentAt: new Date(),
+        errorDetails: null,
+        ...(clearsBodyAfterSend(row.messageType) ? { html: null, text: null } : {}),
+      },
     });
     return true;
   }

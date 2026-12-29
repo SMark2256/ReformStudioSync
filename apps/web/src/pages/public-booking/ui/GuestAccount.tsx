@@ -1,6 +1,7 @@
 import { GuestBookingProfileDto, PassType, toAppError } from '@reform/shared';
 import { useMutation } from '@tanstack/react-query';
 import React, { useId, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { BookingStatusBadge, formatBookingMoment } from '@/entities/booking';
 import { formatShortDate, PASS_STATUS_BADGE } from '@/entities/guest';
 import { bookingApi } from '@/shared/api';
@@ -106,11 +107,12 @@ export const GuestLoginForm: React.FC<{
   );
 };
 
-/** A bejelentkezett vendég bérletei (fennmaradó alkalom, lejárat) és foglalásai. */
-export const GuestProfileCard: React.FC<{ profile: GuestBookingProfileDto; onSignOut: () => void }> = ({
-  profile,
-  onSignOut,
-}) => (
+/** A bejelentkezett vendég bérletei (fennmaradó alkalom, lejárat) és foglalásai, a kezelésük linkjével. */
+export const GuestProfileCard: React.FC<{
+  profile: GuestBookingProfileDto;
+  changeCutoffHours: number;
+  onSignOut: () => void;
+}> = ({ profile, changeCutoffHours, onSignOut }) => (
   <Card>
     <CardHeader>
       <CardTitle>
@@ -152,12 +154,22 @@ export const GuestProfileCard: React.FC<{ profile: GuestBookingProfileDto; onSig
                   {formatBookingMoment(b.startsAt)}, {b.treatmentName}
                 </span>
                 <BookingStatusBadge status={b.status} />
+                {b.canChange && (
+                  <Link
+                    className="text-primary-text underline underline-offset-[3px]"
+                    to={`/foglalas/kezeles/${b.manageToken}`}
+                    aria-label={`Módosítás vagy lemondás: ${b.treatmentName}, ${formatBookingMoment(b.startsAt)}`}
+                  >
+                    Módosítás vagy lemondás
+                  </Link>
+                )}
               </li>
             ))}
           </ul>
         )}
         <p className="text-xs text-muted-foreground">
-          Módosításhoz és lemondáshoz a visszaigazoló levélben kapott linket használd.
+          Módosítani és lemondani a kezdés előtt legalább {changeCutoffHours} órával lehet; ezután a recepció tud
+          segíteni.
         </p>
       </section>
     </CardContent>

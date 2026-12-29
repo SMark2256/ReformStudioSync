@@ -855,8 +855,8 @@ describe('nyilvános foglaló', () => {
     expect(db.guestLoginCode.rows[0].codeHash).toMatch(/^unusable:/);
   });
 
-  it('bejelentkezve látja a bérlet-figyelmeztetést, és nem kell kapcsolati adat', async () => {
-    const { publicBooking, notifications } = setup();
+  it('bejelentkezve látja a bérlet-figyelmeztetést, nem kell kapcsolati adat, és a profiljából lemondhat', async () => {
+    const { publicBooking, notifications, bookings: ctxBookings } = setup();
     await publicBooking.requestCode({ email: 'anna@example.com' }, NOW);
     const code = (notifications.sendGuestCode.mock.calls[0] as unknown[])[1] as string;
     const { guestToken } = await publicBooking.verifyCode({ email: 'anna@example.com', code }, NOW);
@@ -866,6 +866,16 @@ describe('nyilvános foglaló', () => {
       NOW,
     );
     expect(result.passWarnings.map((w) => w.warning)).toEqual(['NO_PASS']);
+
+    // A profilból kapott kezelőlinkkel levél nélkül is lemondható, de csak a saját foglalás látszik.
+    await staffBook(ctxBookings, 'g2', ['t-hypoxi'], at(FAR_DAY, '10:00'));
+    const { bookings: own } = await publicBooking.profile(guestToken, NOW);
+    expect(own.map((b) => b.id)).toEqual([result.bookings[0].id]);
+    await publicBooking.cancelManaged(own[0].manageToken, NOW);
+    expect((await publicBooking.profile(guestToken, NOW)).bookings[0]).toMatchObject({
+      status: 'CANCELLED',
+      canChange: false,
+    });
   });
 });
 

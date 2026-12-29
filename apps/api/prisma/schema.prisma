@@ -541,7 +541,7 @@ model MessageLog {
   recipientEmail String        @map("recipient_email")
   recipientName  String?       @map("recipient_name")
   subject        String
-  /// WELCOME, BIRTHDAY, NAME_DAY, MANUAL, BULK, TEST (a régi sorokban szabad szöveg).
+  /// WELCOME, BIRTHDAY, NAME_DAY, MANUAL, BULK, TEST, BOOKING_* (a régi sorokban szabad szöveg).
   messageType    String        @map("message_type")
   category       EmailCategory @default(TRANSACTIONAL)
   status         MessageStatus @default(PENDING)
@@ -556,6 +556,8 @@ model MessageLog {
   attempts       Int           @default(0)
   nextAttemptAt  DateTime      @default(now()) @map("next_attempt_at")
   lastAttemptAt  DateTime?     @map("last_attempt_at")
+  /// Eddig van értelme kiküldeni (pl. emlékeztető a kezdésig); utána hibásként zárul. Üresen nem jár le.
+  expiresAt      DateTime?     @map("expires_at")
   createdById    String?       @map("created_by_id")
   createdAt      DateTime      @default(now()) @map("created_at")
   /// A tényleges kiküldés ideje; várakozó vagy hibás levélnél üres.
@@ -751,6 +753,7 @@ model Booking {
   /// A levonás idempotenciakulcsának sorszáma: visszavonás után nő.
   deductionSeq       Int           @default(0) @map("deduction_seq")
   googleEventId      String?       @map("google_event_id")
+  /// A visszaigazolás kimenő sorba kerülése; a tényleges küldés a `message_logs`-ban látszik.
   confirmationSentAt DateTime?     @map("confirmation_sent_at")
   reminderSentAt     DateTime?     @map("reminder_sent_at")
   reminderAttempts   Int           @default(0) @map("reminder_attempts")

@@ -1,7 +1,6 @@
 import {
   addDaysToDayKey,
   DAY_CLOSED_REASON_LABELS,
-  GuestBookingProfileDto,
   PublicContactDto,
   PublicCreateBookingResponseDto,
   toAppError,
@@ -12,6 +11,7 @@ import React, { useEffect, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { formatBookingMoment, formatDayKey, passWarningText, SlotPicker } from '@/entities/booking';
 import { bookingApi } from '@/shared/api';
+import { PUBLIC_BOOKING_ROUTES } from '@/shared/config';
 import {
   Alert,
   Button,
@@ -31,6 +31,7 @@ import { PublicLayout } from './PublicLayout';
 
 const PHONE_PATTERN = /^\+?[0-9 ()/-]{7,20}$/;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const profileKey = (token: string | null) => ['public-booking', 'profile', token];
 const EMPTY_CONTACT: PublicContactDto = { lastName: '', firstName: '', email: '', phone: '' };
 
 function contactErrors(contact: PublicContactDto): Partial<Record<keyof PublicContactDto, string>> {
@@ -50,7 +51,6 @@ export const PublicBookingPage: React.FC = () => {
   const fieldId = useId();
   const queryClient = useQueryClient();
   const session = useGuestSession();
-  const [profile, setProfile] = useState<GuestBookingProfileDto | null>(null);
   const [loggingIn, setLoggingIn] = useState(false);
   const [treatmentIds, setTreatmentIds] = useState<string[]>([]);
   const [dayKey, setDayKey] = useState('');
@@ -68,18 +68,21 @@ export const PublicBookingPage: React.FC = () => {
     if (catalog.data && !dayKey) setDayKey(catalog.data.today);
   }, [catalog.data, dayKey]);
 
-  // A tárolt munkamenethez tartozó profil (lejárt munkamenetnél kilépés).
+  // A tárolt munkamenethez tartozó profil; foglalás, módosítás és lemondás után frissül. Kilépés csak
+  // lejárt munkamenetnél, átmeneti hálózati hibánál nem.
   const profileQuery = useQuery({
-    queryKey: ['public-booking', 'profile', session.token],
+    queryKey: profileKey(session.token),
     queryFn: () => bookingApi.getGuestProfile(session.token!),
-    enabled: Boolean(session.token) && !profile,
+    enabled: Boolean(session.token),
     retry: false,
   });
+  const profile = session.token ? profileQuery.data : undefined;
+  const sessionExpired =
+    profileQuery.isError && toAppError(profileQuery.error).code === 'BOOKING.GUEST_SESSION_INVALID';
   const { signOut } = session;
   useEffect(() => {
-    if (profileQuery.data) setProfile(profileQuery.data);
-    if (profileQuery.isError) signOut();
-  }, [profileQuery.data, profileQuery.isError, signOut]);
+    if (sessionExpired) signOut();
+  }, [sessionExpired, signOut]);
 
   const availability = useQuery({
     queryKey: ['public-booking', 'availability', dayKey, treatmentIds, session.token],
@@ -139,7 +142,8 @@ export const PublicBookingPage: React.FC = () => {
         <Card>
           <CardContent className="space-y-4">
             <p className="text-[13px] text-foreground">
-              A visszaigazolást e-mailben is elküldtük. Az időpont előtt 24 órával emlékeztetőt küldünk.
+              A visszaigazolást e-mailben is elküldjük, ez néhány percet igénybe vehet. Az időpont előtt 24 órával
+              emlékeztetőt küldünk.
             </p>
             <ul className="divide-y divide-border rounded-md border border-border">
               {result.bookings.map((b) => (
@@ -202,17 +206,18 @@ export const PublicBookingPage: React.FC = () => {
       {signedIn && profile ? (
         <GuestProfileCard
           profile={profile}
+          changeCutoffHours={data?.changeCutoffHours ?? 24}
           onSignOut={() => {
             session.signOut();
-            setProfile(null);
+            queryClient.removeQueries({ queryKey: ['public-booking', 'profile'] });
           }}
         />
       ) : loggingIn ? (
         <GuestLoginForm
           onCancel={() => setLoggingIn(false)}
           onSignedIn={(token, expiresAt, signedInProfile) => {
+            queryClient.setQueryData(profileKey(token), signedInProfile);
             session.signIn(token, expiresAt);
-            setProfile(signedInProfile);
             setLoggingIn(false);
           }}
         />
@@ -222,7 +227,7 @@ export const PublicBookingPage: React.FC = () => {
           <Button variant="link" onClick={() => setLoggingIn(true)}>
             Belépés e-mailes kóddal
           </Button>{' '}
-          (bérleteid és foglalásaid megtekintése)
+          (bérleteid megtekintése, foglalásaid módosítása és lemondása)
         </p>
       )}
 
@@ -417,6 +422,14 @@ export const PublicBookingPage: React.FC = () => {
                 Elfogadom az adatkezelési tájékoztatót: az adataimat a stúdió a foglalás kezeléséhez használja.
               </Label>
             </div>
+            <Link
+              className="inline-block text-[13px] text-primary-text underline underline-offset-[3px]"
+              to={PUBLIC_BOOKING_ROUTES.privacy}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Az adatkezelési tájékoztató elolvasása (új lapon nyílik)
+            </Link>
             {submitted && !privacy && <p className="text-xs text-destructive">A foglaláshoz el kell fogadni az adatkezelési tájékoztatót.</p>}
             {submitted && !startsAt && <p className="text-xs text-destructive">Válassz időpontot.</p>}
             <p className="text-xs text-muted-foreground">

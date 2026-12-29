@@ -26,6 +26,12 @@ const MESSAGE_TYPE_LABEL: Record<string, string> = {
   MANUAL: 'Egyéni levél',
   BULK: 'Csoportos levél',
   TEST: 'Tesztlevél',
+  BOOKING_CONFIRMATION: 'Foglalás visszaigazolása',
+  BOOKING_REMINDER: 'Foglalási emlékeztető',
+  BOOKING_RESCHEDULED: 'Foglalás módosítása',
+  BOOKING_CANCELLED: 'Foglalás lemondása',
+  BOOKING_WAITLIST_OFFER: 'Várólistás ajánlat',
+  BOOKING_GUEST_CODE: 'Vendég belépőkódja',
 };
 
 /** A napló „Típus” oszlopa; a TICKET-55 előtti szabad szöveges típus változatlanul látszik. */

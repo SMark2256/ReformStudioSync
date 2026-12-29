@@ -433,9 +433,9 @@ A vendég munkatársi belépés nélkül, a `/foglalas` oldalon foglal:
 
 1. **1. Kezelések**: kiválasztja a kezelést vagy kezeléseket.
 2. **2. Időpont**: napot és szabad időpontot választ. Ha nincs hely, **Jelentkezés a várólistára**.
-3. **3. Adatok és véglegesítés**: név, e-mail, telefon, elfogadja az adatkezelési tájékoztatót → **Foglalás véglegesítése**.
+3. **3. Adatok és véglegesítés**: név, e-mail, telefon, elfogadja az adatkezelési tájékoztatót (a szövege a jelölőnégyzet alatti linkről, új lapon nyílik) → **Foglalás véglegesítése**.
 
-A **Belépés e-mailes kóddal** gombbal a már nyilvántartott vendég e-mailben kapott kóddal belép; ekkor látja a bérleteit is. Módosítani és lemondani a visszaigazoló levélben kapott linkkel (**Foglalás kezelése**) lehet, a beállított határidőig.
+A **Belépés e-mailes kóddal** gombbal a már nyilvántartott vendég e-mailben kapott kóddal belép; ekkor látja a bérleteit és a foglalásait is. Módosítani és lemondani kétféleképpen lehet, a beállított határidőig: belépve a foglalás melletti **Módosítás vagy lemondás** linkkel, vagy a visszaigazoló levélben kapott linkkel (**Foglalás kezelése**).
 
 ### 7.7. Milyen e-maileket kap a vendég?
 
@@ -444,6 +444,8 @@ A **Belépés e-mailes kóddal** gombbal a már nyilvántartott vendég e-mailbe
 - értesítés módosításkor és lemondáskor;
 - várólistás ajánlat, amikor felszabadul egy hely (**Időpont lefoglalása** vagy **Nem kérem**);
 - belépőkód, ha a `/foglalas` oldalon e-mailes kóddal lép be.
+
+Ha egy foglalási levél elsőre nem megy ki, a rendszer magától újrapróbálja. A levelek állapota a **Levelezés** oldal naplójában látszik; a hibás levél onnan újraküldhető.
 
 ### 7.8. Google Naptár
 

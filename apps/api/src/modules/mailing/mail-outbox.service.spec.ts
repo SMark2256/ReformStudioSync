@@ -24,6 +24,7 @@ const row = (overrides: Record<string, any> = {}) => ({
   attempts: 0,
   nextAttemptAt: NOW,
   lastAttemptAt: null,
+  expiresAt: null,
   createdById: null,
   createdAt: NOW,
   sentAt: null,
@@ -137,6 +138,33 @@ describe('MailOutboxService — kimenő sor (TICKET-55)', () => {
     const final = ctx.prisma.messageLog.update.mock.calls[0][0].data;
     expect(final.status).toBe(MessageStatus.FAILED);
     expect(final.errorDetails).toMatch(/5 próbálkozás után/);
+  });
+
+  it('elkésett levél (pl. emlékeztető a kezdés után) nem megy ki, hibásként zárul', async () => {
+    ctx.prisma.messageLog.findMany.mockResolvedValue([row({ messageType: 'BOOKING_REMINDER', expiresAt: NOW })]);
+    await expect(ctx.service.processDue(NOW)).resolves.toBe(0);
+
+    expect(ctx.mail.send).not.toHaveBeenCalled();
+    expect(ctx.prisma.messageLog.update.mock.calls[0][0].data).toMatchObject({
+      status: MessageStatus.FAILED,
+      errorDetails: expect.stringMatching(/elkésett/),
+    });
+  });
+
+  it('a foglalási levél törzse (benne a kezelőlink) kiküldés után törlődik, hibánál megmarad', async () => {
+    const booking = row({ messageType: 'BOOKING_CONFIRMATION', expiresAt: new Date(NOW.getTime() + 60_000) });
+    ctx.prisma.messageLog.findMany.mockResolvedValue([booking]);
+    await expect(ctx.service.processDue(NOW)).resolves.toBe(1);
+    expect(ctx.prisma.messageLog.update.mock.calls[0][0].data).toMatchObject({
+      status: MessageStatus.SENT,
+      html: null,
+      text: null,
+    });
+
+    ctx.prisma.messageLog.update.mockClear();
+    ctx.mail.send.mockRejectedValue(appError('AUTH.MAIL_UNAVAILABLE'));
+    await ctx.service.processDue(NOW);
+    expect(ctx.prisma.messageLog.update.mock.calls[0][0].data).not.toHaveProperty('html');
   });
 
   it('marketing levél: ha a vendég közben leiratkozott, nem megy ki', async () => {

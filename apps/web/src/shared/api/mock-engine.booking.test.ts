@@ -194,6 +194,8 @@ describe('mock-booking — időpontfoglalás (TICKET-57)', () => {
     const login = mockBookingEngine.verifyGuestCode(contact.email, demoCode!);
     expect(login.profile.firstName).toBe('Anna');
     expect(login.profile.bookings.length).toBeGreaterThan(0);
+    const [own] = login.profile.bookings;
+    expect(mockBookingEngine.getManaged(own.manageToken).id).toBe(own.id);
     expect(login.profile.passes.some((p) => p.name === '10 Alkalmas Hypoxi Bérlet')).toBe(true);
     expect(errorOf(() => mockBookingEngine.guestProfile('hamis'))).toMatchObject({ code: 'BOOKING.GUEST_SESSION_INVALID' });
   });

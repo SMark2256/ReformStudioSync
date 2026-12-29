@@ -61,6 +61,47 @@ test.describe('Online foglalás', () => {
     await expect(page.getByText(/Flabelos/).first()).toBeVisible();
   });
 
+  test('a bejelentkezett vendég a fiókjából mondja le a foglalását', async ({ page }) => {
+    await page.goto('/foglalas');
+    await page.getByRole('button', { name: 'Belépés e-mailes kóddal' }).click();
+    await page.getByLabel(/^E-mail cím, amivel/).fill('anna.kovacs@reform.hu');
+    await page.getByRole('button', { name: 'Kód küldése' }).click();
+    await page.getByLabel('Belépőkód').fill('123456');
+    await page.getByRole('button', { name: 'Belépés', exact: true }).click();
+    await expect(page.getByText('Foglalásaim')).toBeVisible();
+
+    // Két nappal későbbre, hogy a 24 órás határidőn belül módosítható legyen.
+    await page.getByLabel('Flabelos (10 perc)').check();
+    const nextDay = page.getByRole('button', { name: 'Következő nap' });
+    await nextDay.click();
+    await nextDay.click();
+    const slots = page.getByRole('group', { name: 'Szabad időpontok' });
+    await stepUntilVisible(slots, nextDay);
+    await slots.getByRole('button').first().click();
+    await page.getByLabel(/Elfogadom az adatkezelési tájékoztatót/).check();
+    await page.getByRole('button', { name: 'Foglalás véglegesítése' }).click();
+    await page.getByRole('button', { name: 'Újabb foglalás' }).click();
+
+    const manage = page.getByRole('link', { name: /^Módosítás vagy lemondás: Flabelos/ });
+    await manage.click();
+    await page.getByRole('button', { name: 'Lemondás', exact: true }).click();
+    await page.getByRole('button', { name: 'Foglalás lemondása' }).click();
+    await expect(page.getByText('Ez a foglalás le van mondva.')).toBeVisible();
+
+    await page.getByRole('link', { name: 'Vissza az időpontfoglaláshoz' }).click();
+    await expect(page.getByText('Foglalásaim')).toBeVisible();
+    await expect(manage).toHaveCount(0);
+  });
+
+  test('az adatkezelési tájékoztató belépés nélkül, a foglalóból új lapon nyílik', async ({ page, context }) => {
+    await page.goto('/foglalas');
+    const opened = context.waitForEvent('page');
+    await page.getByRole('link', { name: /adatkezelési tájékoztató elolvasása/ }).click();
+    const notice = await opened;
+    await expect(notice.getByRole('heading', { name: 'Adatkezelési tájékoztató', level: 1 })).toBeVisible();
+    await expect(notice.getByRole('heading', { name: 'Milyen jogaid vannak?' })).toBeVisible();
+  });
+
   test('áthelyezés a recepciós naptárban', async ({ page }) => {
     await openBookings(page);
     const dialog = await openBooking(page, /^Szabó Eszter, Ceragem/);
