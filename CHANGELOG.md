@@ -10,6 +10,7 @@ A verziók a legújabbtól a legrégebbiig. A `demo` ágon gyűlő változások 
 
 ### Fejlesztések
 - **Megbízhatóbb foglalási levelek:** a visszaigazolás, az emlékeztető, a módosítás, a lemondás és a várólistás ajánlat hibánál magától újraküldődik, és a Levelezés naplójában követhető; az elkésett levél már nem megy ki. (TICKET-57)
+- **Heti foglalási naptár:** a hét minden napja oldalra görgetés nélkül kifér a képernyőre; egy nap csak egyidejű foglalásoknál bomlik sávokra. (TICKET-57)
 
 ## v0.4 — 2026-12-13
 

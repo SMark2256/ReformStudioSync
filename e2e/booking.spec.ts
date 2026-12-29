@@ -145,6 +145,32 @@ test.describe('Online foglalás', () => {
     await expect(page.getByRole('button', { name: /^Kovács Anna, Tisztító arckezelés/ })).toBeVisible();
   });
 
+  test('a heti nézet oldalra görgetés nélkül kifér, asztalin és mobilon is', async ({ page }) => {
+    await openBookings(page);
+    await page.getByRole('radio', { name: 'Hét (erőforrásonként)' }).click();
+    // A 3 fős Hypoxi az első erőforrás: korábban naponta három sávnyi helyet foglalt.
+    const days = page.getByRole('region', { name: /, (hétfő|kedd|szerda|csütörtök|péntek)$/ });
+    await expect(days).toHaveCount(5);
+    await expect(page.getByRole('button', { name: /^Kovács Anna, Hypoxi Trainer/ }).first()).toBeVisible();
+
+    for (const width of [1280, 1024, 375]) {
+      await page.setViewportSize({ width, height: 800 });
+      await expect
+        .poll(() =>
+          days.evaluateAll((sections) => {
+            const scroller = sections[0].parentElement!.parentElement!;
+            const right = Math.max(...sections.map((s) => s.getBoundingClientRect().right));
+            return (
+              scroller.scrollWidth <= scroller.clientWidth &&
+              right <= document.documentElement.clientWidth &&
+              document.documentElement.scrollWidth <= document.documentElement.clientWidth
+            );
+          }),
+        )
+        .toBe(true);
+    }
+  });
+
   test('„Nem jelent meg” rögzítése, majd visszaállítás', async ({ page }) => {
     await openBookings(page);
     const dialog = await openBooking(page, /^Kovács Anna, Hypoxi Trainer/);

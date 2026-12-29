@@ -371,7 +371,7 @@ Oldalsáv → **Foglalások**. Az oldal felső kapcsolója: **Naptár**, **Vár�
 
 ### 7.1. Hogyan nézem a naptárt?
 
-- **Nap**: az adott nap gépenként és kozmetikusonként, oszlopokban. **Hét (erőforrásonként)**: egy gép vagy erőforrás egész hete.
+- **Nap**: az adott nap gépenként és kozmetikusonként, oszlopokban. **Hét (erőforrásonként)**: egy gép vagy erőforrás egész hete, oldalra görgetés nélkül. Keskeny kijelzőn a név rövidítve látszik; a foglalásra kattintva minden adat megjelenik.
 - Lapozás: nyilak, **Ma**, vagy a **Nap választása** mező.
 - A naptár valós időben frissül, ha valaki online vagy a recepción foglal.
 - Szürkén látszik a zárva tartás, a munkaszüneti nap, a **Rendkívüli zárvatartás** és a **Gép letiltva** időszak.

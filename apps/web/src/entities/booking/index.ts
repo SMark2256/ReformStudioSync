@@ -8,6 +8,7 @@ export {
   formatBookingMoment,
   formatBookingTime,
   formatDayKey,
+  formatWeekday,
   minutesToTimeInput,
   passWarningText,
 } from './model/format';
