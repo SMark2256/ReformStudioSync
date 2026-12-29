@@ -11,9 +11,9 @@ import { PassesService } from '../passes/passes.service';
 import { CheckInsService } from './check-ins.service';
 
 // Üres, ideiglenes PostgreSQL a 127.0.0.1:58779 címen, postgres felhasználóval:
-// CHECKINS_TEST_POSTGRES=1 npm -w @reform/api test -- check-ins.postgres
+// TEST_POSTGRES=1 npm -w @reform/api test -- check-ins.postgres
 // A teszt saját sémát használ, a környezet adatbázis-URL-jeit nem veszi át.
-describe.runIf(process.env.CHECKINS_TEST_POSTGRES === '1')('TICKET-79 – PostgreSQL', () => {
+describe.runIf(process.env.TEST_POSTGRES === '1')('TICKET-79 – PostgreSQL', () => {
   const schema = 'checkins_' + randomUUID().replaceAll('-', '');
   const url = `postgresql://postgres@127.0.0.1:58779/postgres?schema=${schema}`;
   const db = new PrismaService({ datasourceUrl: url });

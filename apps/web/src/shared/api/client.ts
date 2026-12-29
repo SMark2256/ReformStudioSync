@@ -364,6 +364,8 @@ export const api = {
     /** Részletfizetés (TICKET-14); hiányában a teljes ár. */
     paidAmount?: number;
     note?: string;
+    /** Az eladási szándék kulcsa (TICKET-80): ismételt kérés nem könyvel másodszor. */
+    operationKey?: string;
   }): Promise<{ pass: GuestPassDto; paymentId: string; amount: number }> {
     return request(
       '/passes/sell',

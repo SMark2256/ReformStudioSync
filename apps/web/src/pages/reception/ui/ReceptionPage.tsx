@@ -28,7 +28,7 @@ import {
   getTreatmentPreselection,
 } from '@/features/deduct-treatment';
 import { RecordPaymentModal } from '@/features/record-payment';
-import { SellPassModal } from '@/features/sell-pass';
+import { createSaleAttempt, SellPassModal } from '@/features/sell-pass';
 import {
   getReceptionTab,
   RECEPTION_TAB_ROUTES,
@@ -377,9 +377,18 @@ export const ReceptionPage: React.FC = () => {
     }
   }, [isOnline, offlineQueue.length, syncOfflineQueue]);
 
+  // Megszakadt eladás újrapróbálása ugyanazzal a kulccsal megy, így nem könyvel kétszer (TICKET-80).
+  const [saleAttempt] = useState(() => createSaleAttempt());
+  const closeSellModal = () => {
+    saleAttempt.closed();
+    setSellModalState({ isOpen: false, guest: null });
+  };
   const sellPassMutation = useMutation({
-    mutationFn: api.sellPass,
+    mutationFn: (sale: Omit<Parameters<typeof api.sellPass>[0], 'operationKey'>) =>
+      api.sellPass({ ...sale, operationKey: saleAttempt.keyFor(sale) }),
+    onError: (error) => saleAttempt.failed(error),
     onSuccess: (res, variables) => {
+      saleAttempt.succeeded();
       const soldTo = (pickerGuestsQuery.data ?? []).find(
         (g) => g.id === variables.guestId,
       );
@@ -747,7 +756,7 @@ export const ReceptionPage: React.FC = () => {
         templates={templatesQuery.data ?? []}
         preselectedTemplateId={sellModalState.preselectedTemplateId}
         isSubmitting={sellPassMutation.isPending}
-        onClose={() => setSellModalState({ isOpen: false, guest: null })}
+        onClose={closeSellModal}
         onConfirmSell={(data) => sellPassMutation.mutate(data)}
       />
 

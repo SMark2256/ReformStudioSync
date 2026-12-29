@@ -111,6 +111,8 @@ const MONITOR_CONFIG_KEY = 'reform-studio-monitor-greeting-seconds';
 const TOURS_KEY = 'reform-studio-mock-tours';
 
 type MockCheckIn = LoggedCheckInDto & { idempotencyKey?: string };
+/** Az eladás ismétlésvédelme (TICKET-80), mint az API `payments.operation_key` oszlopa. */
+type MockPayment = PaymentDto & { operationKey?: string; operationContent?: string };
 
 export interface MockDatabaseState {
   services: ServiceDto[];
@@ -118,7 +120,7 @@ export interface MockDatabaseState {
   guests: GuestDto[];
   checkIns: MockCheckIn[];
   visits: VisitDto[];
-  payments: PaymentDto[];
+  payments: MockPayment[];
   auditLogs: AuditLogDto[];
   devices: DisplayDeviceDto[];
 }
@@ -1815,8 +1817,24 @@ class MockStudioEngine {
     /** Részletfizetés (TICKET-14): most fizetett összeg; hiányában a teljes ár. */
     paidAmount?: number;
     note?: string;
+    operationKey?: string;
   }) {
     const state = this.load();
+    // Ismételt kérés: az eredeti eladás, új könyvelés nélkül (TICKET-80, mint az API-n).
+    const { operationKey, ...content } = input;
+    const operationContent = JSON.stringify(content);
+    const recorded = operationKey
+      ? state.payments.find((p) => p.operationKey === operationKey)
+      : undefined;
+    if (recorded) {
+      const pass = state.guests
+        .flatMap((g) => g.passes ?? [])
+        .find((p) => p.id === recorded.guestPassId);
+      if (!pass || recorded.operationContent !== operationContent) {
+        throw appError('PASS.SALE_ALREADY_RECORDED');
+      }
+      return { pass, paymentId: recorded.id, amount: recorded.amount };
+    }
     const guest = state.guests.find((g) => g.id === input.guestId);
     if (!guest) {
       throw appError('GUEST.NOT_FOUND', {
@@ -1901,7 +1919,8 @@ class MockStudioEngine {
     guest.passes = [newPass, ...(guest.passes ?? [])];
 
     const payId = `pay-${Date.now()}`;
-    const payment: PaymentDto = {
+    const payment: MockPayment = {
+      ...(operationKey ? { operationKey, operationContent } : {}),
       id: payId,
       studioId: DEFAULT_STUDIO_ID,
       guestId: guest.id,

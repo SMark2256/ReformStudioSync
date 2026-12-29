@@ -33,6 +33,7 @@ import {
   toStudioDayKey,
   womenOnlyAccess,
 } from '@reform/shared';
+import { createHash } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { loadBookingSettings, type Tx } from '../bookings/booking-engine';
 import {
@@ -60,6 +61,26 @@ import {
   ToggleFreezePassDto,
   UpdatePassTemplateDto,
 } from './passes.dto';
+
+export interface PassSaleResult {
+  pass: GuestPassDto;
+  paymentId: string;
+  amount: number;
+}
+
+/** Az eladási kérés tartalmának lenyomata, a kulcs nélkül. */
+function saleHash(dto: SellPassDto): string {
+  const content = [
+    dto.guestId,
+    dto.passTemplateId,
+    dto.paymentMethod,
+    dto.startDate ?? null,
+    dto.customAmount ?? null,
+    dto.paidAmount ?? null,
+    dto.note?.trim() || null,
+  ];
+  return createHash('sha256').update(JSON.stringify(content)).digest('hex');
+}
 
 @Injectable()
 export class PassesService {
@@ -235,11 +256,55 @@ export class PassesService {
     };
   }
 
+  /**
+   * Bérlet eladása. A bérlet, a napló, a befizetés és a hozzárendelés egy tranzakció. Ismételt
+   * kérésnél (`operationKey`, TICKET-80) az eredeti eladás jár vissza: az egymás utánit a keresés,
+   * a párhuzamosat a `payments` egyedi kulcsa fogja meg (a vesztes tranzakció visszagördül).
+   */
   async sellPass(
     dto: SellPassDto,
     staffUserId: string,
     studioId = DEFAULT_STUDIO_ID,
-  ) {
+  ): Promise<PassSaleResult> {
+    if (!dto.operationKey) return this.createSale(dto, staffUserId, studioId);
+    const recorded = await this.findSale(dto, studioId);
+    if (recorded) return recorded;
+    try {
+      return await this.createSale(dto, staffUserId, studioId);
+    } catch (err) {
+      const winner =
+        (err as { code?: string }).code === 'P2002' ? await this.findSale(dto, studioId) : null;
+      if (winner) return winner;
+      throw err;
+    }
+  }
+
+  /** A kulccsal már rögzített eladás; más tartalmú kérésnél hiba. */
+  private async findSale(dto: SellPassDto, studioId: string): Promise<PassSaleResult | null> {
+    const payment = await this.prisma.payment.findFirst({
+      where: { studioId, operationKey: dto.operationKey },
+      include: {
+        guestPass: {
+          include: { passTemplate: true, service: true, usageLogs: true, ...PASS_DEBT_INCLUDE },
+        },
+      },
+    });
+    if (!payment) return null;
+    if (!payment.guestPass || payment.operationHash !== saleHash(dto)) {
+      throw appError('PASS.SALE_ALREADY_RECORDED');
+    }
+    return {
+      pass: this.mapPass(payment.guestPass),
+      paymentId: payment.id,
+      amount: Number(payment.amount),
+    };
+  }
+
+  private createSale(
+    dto: SellPassDto,
+    staffUserId: string,
+    studioId: string,
+  ): Promise<PassSaleResult> {
     return this.prisma.$transaction(async (tx) => {
       const guest = await tx.guest.findFirst({
         where: { id: dto.guestId, studioId },
@@ -338,6 +403,9 @@ export class PassesService {
           note:
             dto.note?.trim() ||
             `${template.name} értékesítés${debt.status === 'OUTSTANDING' ? ' [Részletfizetés]' : ''}`,
+          ...(dto.operationKey
+            ? { operationKey: dto.operationKey, operationHash: saleHash(dto) }
+            : {}),
         },
       });
 

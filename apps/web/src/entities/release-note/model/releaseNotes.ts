@@ -109,6 +109,20 @@ export const getJiraIssueUrl = (jiraKey: string): string =>
 
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    id: 'v0.5-sale-recorded-once',
+    version: '0.5',
+    date: '2026-12-29',
+    kind: 'FIX',
+    title: 'Megszakadt eladás: egyszer kerül a kasszába',
+    summary:
+      'Ha bérlet vagy jegy eladásakor megszakad a kapcsolat, nyugodtan próbáld újra: az összeg csak egyszer rögzül.',
+    details: [
+      'Ha az első próbálkozás más adatokkal már rögzült, a rendszer szól, és nem könyvel újra. Ilyenkor nézd meg a vendég bérleteit és befizetéseit.',
+      'Két külön vásárlás továbbra is két tétel.',
+    ],
+    jiraKey: 'TICKET-80',
+  },
+  {
     id: 'v0.5-check-in-duplicate-scan',
     version: '0.5',
     date: '2026-12-29',

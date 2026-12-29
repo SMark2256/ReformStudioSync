@@ -10,6 +10,7 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  Length,
   Min,
 } from 'class-validator';
 
@@ -141,6 +142,15 @@ export class SellPassDto {
   @IsOptional()
   @IsString()
   note?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Az eladási szándék egyedi kulcsa (TICKET-80). Ugyanazzal a kulccsal az eredeti eladás jár vissza, új könyvelés nélkül. A régi kliens nem küldi.',
+  })
+  @IsOptional()
+  @IsString()
+  @Length(8, 100)
+  operationKey?: string;
 }
 
 export class ExtendPassDto {
