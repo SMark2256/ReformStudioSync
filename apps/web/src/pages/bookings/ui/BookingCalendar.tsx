@@ -8,7 +8,7 @@ import {
 } from '@reform/shared';
 import { AlertTriangle } from 'lucide-react';
 import React from 'react';
-import { bookingStatusLabel, formatBookingTime, formatDayKey } from '@/entities/booking';
+import { bookingStatusLabel, formatBookingTime, formatDayKey, formatWeekday } from '@/entities/booking';
 import { cn } from '@/shared/lib/utils';
 import { Button } from '@/shared/ui';
 import { assignLanes, PX_PER_MINUTE, timeTicks, verticalBox, visibleRange } from '../model/calendarLayout';
@@ -35,24 +35,32 @@ export interface CalendarColumn {
 interface BookingCalendarProps {
   data: BookingCalendarDto;
   columns: CalendarColumn[];
+  /**
+   * Heti nézet: az oszlopok egyenlően osztoznak a szélességen, oldalra görgetés nincs. Sávokra csak
+   * az a nap bomlik, amelyiken egyidejű foglalások vannak, így a kártyák a lehető legszélesebbek.
+   */
+  fitWidth?: boolean;
   onOpenBooking: (booking: BookingDto) => void;
 }
 
 /**
- * Saját foglalási naptár (TICKET-57): oszloponként egy gép egy napon, a gép kapacitásának
- * megfelelő párhuzamos sávokkal. A kezelés utáni szünet halvány sávként látszik (gépfoglaltság),
- * a zárvatartás és a várólistás tartás külön jelölve.
+ * Saját foglalási naptár (TICKET-57): oszloponként egy gép egy napon, a napi nézetben a gép
+ * kapacitásának megfelelő párhuzamos sávokkal. A kezelés utáni szünet halvány sávként látszik
+ * (gépfoglaltság), a zárvatartás és a várólistás tartás külön jelölve.
  */
-export const BookingCalendar: React.FC<BookingCalendarProps> = ({ data, columns, onOpenBooking }) => {
+export const BookingCalendar: React.FC<BookingCalendarProps> = ({ data, columns, fitWidth = false, onOpenBooking }) => {
   const range = visibleRange(data.days);
   const height = (range.end - range.start) * PX_PER_MINUTE;
   const ticks = timeTicks(range);
 
   return (
-    <div className="overflow-x-auto">
-      <div className="flex min-w-max">
+    <div className={fitWidth ? undefined : 'overflow-x-auto'}>
+      <div className={cn('flex', !fitWidth && 'min-w-max')}>
         {/* Időtengely */}
-        <div className="sticky left-0 z-10 w-14 shrink-0 bg-card" aria-hidden="true">
+        <div
+          className={cn('sticky left-0 z-10 shrink-0 bg-card', fitWidth ? 'w-11 md:w-14' : 'w-14')}
+          aria-hidden="true"
+        >
           <div className="h-12 border-b border-border" />
           <div className="relative" style={{ height }}>
             {ticks.map((minute) => (
@@ -75,6 +83,7 @@ export const BookingCalendar: React.FC<BookingCalendarProps> = ({ data, columns,
             range={range}
             height={height}
             ticks={ticks}
+            fitWidth={fitWidth}
             onOpenBooking={onOpenBooking}
           />
         ))}
@@ -89,15 +98,24 @@ interface ColumnViewProps {
   range: { start: number; end: number };
   height: number;
   ticks: number[];
+  fitWidth: boolean;
   onOpenBooking: (booking: BookingDto) => void;
 }
 
-const CalendarColumnView: React.FC<ColumnViewProps> = ({ column, data, range, height, ticks, onOpenBooking }) => {
+const CalendarColumnView: React.FC<ColumnViewProps> = ({
+  column,
+  data,
+  range,
+  height,
+  ticks,
+  fitWidth,
+  onOpenBooking,
+}) => {
   const day = data.days.find((d) => d.dayKey === column.dayKey);
   const bookings = data.bookings.filter(
     (b) => b.resourceId === column.resourceId && toStudioDayKey(b.startsAt) === column.dayKey,
   );
-  const { placed, lanes } = assignLanes(bookings, column.capacity);
+  const { placed, lanes } = assignLanes(bookings, fitWidth ? 1 : column.capacity);
   const laneWidth = 100 / lanes;
   const closures = data.closures.filter(
     (c) =>
@@ -113,10 +131,16 @@ const CalendarColumnView: React.FC<ColumnViewProps> = ({ column, data, range, he
   return (
     <section
       aria-label={`${column.label}${column.sublabel ? `, ${column.sublabel}` : ''}`}
-      className="min-w-0 flex-1 border-l border-border"
-      style={{ minWidth: lanes * LANE_MIN_WIDTH }}
+      className={cn(
+        'min-w-0 flex-1 border-l border-border',
+        // Keskeny naposzlopban a hosszú szavak (pl. „munkaszüneti”) sem lóghatnak ki.
+        fitWidth && 'overflow-hidden hyphens-auto break-words',
+      )}
+      style={fitWidth ? undefined : { minWidth: lanes * LANE_MIN_WIDTH }}
     >
-      <div className="flex h-12 flex-col justify-center border-b border-border px-2">
+      <div
+        className={cn('flex h-12 flex-col justify-center border-b border-border', fitWidth ? 'px-1 md:px-2' : 'px-2')}
+      >
         <h3 className="truncate text-[13px] font-semibold text-foreground">{column.label}</h3>
         {column.sublabel && <p className="truncate text-xs text-muted-foreground">{column.sublabel}</p>}
       </div>
@@ -131,7 +155,12 @@ const CalendarColumnView: React.FC<ColumnViewProps> = ({ column, data, range, he
         ))}
 
         {(!day?.hours || resourceInactive) && (
-          <div className="absolute inset-0 flex items-start justify-center bg-muted/70 p-3 text-center text-xs text-muted-foreground">
+          <div
+            className={cn(
+              'absolute inset-0 bg-muted/70 text-center text-xs text-muted-foreground',
+              fitWidth ? 'px-1 py-3 md:px-3' : 'p-3',
+            )}
+          >
             {resourceInactive
               ? 'Le van tiltva'
               : day?.holidayName
@@ -161,7 +190,10 @@ const CalendarColumnView: React.FC<ColumnViewProps> = ({ column, data, range, he
           return (
             <div
               key={c.id}
-              className="absolute inset-x-0 border-y border-destructive/30 bg-destructive/10 px-2 py-1 text-xs text-destructive"
+              className={cn(
+                'absolute inset-x-0 border-y border-destructive/30 bg-destructive/10 py-1 text-xs text-destructive',
+                fitWidth ? 'overflow-hidden px-1 md:px-2' : 'px-2',
+              )}
               style={box}
             >
               {c.resourceId ? 'Gép letiltva' : 'Rendkívüli zárvatartás'}
@@ -175,7 +207,10 @@ const CalendarColumnView: React.FC<ColumnViewProps> = ({ column, data, range, he
           return (
             <div
               key={h.waitlistEntryId}
-              className="absolute right-1 rounded-md border border-dashed border-warning/60 bg-warning/10 px-1.5 py-1 text-xs text-foreground"
+              className={cn(
+                'absolute right-1 rounded-md border border-dashed border-warning/60 bg-warning/10 px-1.5 py-1 text-xs text-foreground',
+                fitWidth && 'overflow-hidden',
+              )}
               style={{ ...box, left: 4 }}
             >
               <span className="font-semibold">Tartás:</span> {h.guestName} ({h.treatmentName}), {formatBookingTime(h.expiresAt)}-ig
@@ -199,6 +234,7 @@ const CalendarColumnView: React.FC<ColumnViewProps> = ({ column, data, range, he
               <Button
                 variant="secondary"
                 aria-label={`${booking.guestName}, ${booking.treatmentName}, ${time}, ${status}`}
+                title={fitWidth ? `${booking.guestName}, ${time}, ${booking.treatmentName}` : undefined}
                 onClick={() => onOpenBooking(booking)}
                 className={cn(
                   'absolute h-auto min-h-0 flex-col items-start justify-start gap-0 overflow-hidden whitespace-normal px-1.5 py-1 text-left text-xs font-normal shadow-none coarse:h-auto',
@@ -238,14 +274,14 @@ export function dayColumns(data: BookingCalendarDto, dayKey: string): CalendarCo
   }));
 }
 
-/** A heti (gépenkénti) nézet oszlopai: egy gép a hét napjain. */
+/** A heti (gépenkénti) nézet oszlopai: egy gép a hét napjain (a gép neve a választóban látszik). */
 export function weekColumns(data: BookingCalendarDto, resourceId: string, dayKeys: string[]): CalendarColumn[] {
   const resource = data.resources.find((r) => r.id === resourceId);
   if (!resource) return [];
   return dayKeys.map((dayKey) => ({
     key: `${dayKey}:${resourceId}`,
-    label: formatDayKey(dayKey),
-    sublabel: resource.name,
+    label: formatDayKey(dayKey, false),
+    sublabel: formatWeekday(dayKey),
     dayKey,
     resourceId,
     capacity: resource.capacity,

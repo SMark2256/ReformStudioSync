@@ -160,7 +160,7 @@ export const BookingsPage: React.FC = () => {
                   <Skeleton className="h-64 w-full" />
                 </div>
               ) : (
-                <BookingCalendar data={data} columns={columns} onOpenBooking={setSelected} />
+                <BookingCalendar data={data} columns={columns} fitWidth={view === 'week'} onOpenBooking={setSelected} />
               )}
             </CardContent>
           </Card>

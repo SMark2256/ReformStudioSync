@@ -63,11 +63,16 @@ export const formatBookingTime = (iso: string): string => formatTimeOfDay(studio
 const WEEKDAYS = ['vasárnap', 'hétfő', 'kedd', 'szerda', 'csütörtök', 'péntek', 'szombat'];
 const MONTHS = ['jan.', 'febr.', 'márc.', 'ápr.', 'máj.', 'jún.', 'júl.', 'aug.', 'szept.', 'okt.', 'nov.', 'dec.'];
 
+/** „szerda” */
+export function formatWeekday(dayKey: string): string {
+  const { year, month, day } = parseDayKey(dayKey);
+  return WEEKDAYS[new Date(Date.UTC(year, month - 1, day)).getUTCDay()];
+}
+
 /** „nov. 18., szerda” (UI-specifikáció 7.2). */
 export function formatDayKey(dayKey: string, withWeekday = true): string {
-  const { year, month, day } = parseDayKey(dayKey);
-  const weekday = WEEKDAYS[new Date(Date.UTC(year, month - 1, day)).getUTCDay()];
-  return `${MONTHS[month - 1]} ${day}.${withWeekday ? `, ${weekday}` : ''}`;
+  const { month, day } = parseDayKey(dayKey);
+  return `${MONTHS[month - 1]} ${day}.${withWeekday ? `, ${formatWeekday(dayKey)}` : ''}`;
 }
 
 /** „nov. 18., szerda, 09:30” egy időpontra. */

@@ -109,6 +109,19 @@ export const getJiraIssueUrl = (jiraKey: string): string =>
 
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    id: 'v0.5-booking-week-fits',
+    version: '0.5',
+    date: '2026-12-29',
+    kind: 'IMPROVEMENT',
+    title: 'Foglalások: a heti nézet egyben látszik',
+    summary: 'A hét minden napja kifér a képernyőre, nem kell oldalra görgetni.',
+    details: [
+      'Egy nap csak akkor bomlik sávokra, ha egyidejű foglalások vannak rajta, így a nevek jobban elférnek.',
+      'Keskeny kijelzőn a név rövidítve látszik; a foglalásra kattintva minden adat megjelenik.',
+    ],
+    jiraKey: 'TICKET-57',
+  },
+  {
     id: 'v0.5-guest-booking-self-service',
     version: '0.5',
     date: '2026-12-29',
