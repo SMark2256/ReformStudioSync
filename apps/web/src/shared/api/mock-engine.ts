@@ -110,11 +110,13 @@ const MONITOR_CONFIG_KEY = 'reform-studio-monitor-greeting-seconds';
 /** A látott oldalbemutatók (`GET/POST /tours` párja); a demó adatbázis visszaállítása nem törli. */
 const TOURS_KEY = 'reform-studio-mock-tours';
 
+type MockCheckIn = LoggedCheckInDto & { idempotencyKey?: string };
+
 export interface MockDatabaseState {
   services: ServiceDto[];
   templates: PassTemplateDto[];
   guests: GuestDto[];
-  checkIns: LoggedCheckInDto[];
+  checkIns: MockCheckIn[];
   visits: VisitDto[];
   payments: PaymentDto[];
   auditLogs: AuditLogDto[];
@@ -2278,6 +2280,7 @@ class MockStudioEngine {
       visitType?: VisitType;
       serviceId?: string;
       forceDuplicate?: boolean;
+      idempotencyKey?: string;
     } & CheckInOverrideRequestDto,
   ): CheckInResultPayload {
     const overrideReason = requireOverrideReason(input);
@@ -2297,11 +2300,16 @@ class MockStudioEngine {
 
     const guestFullName = `${guest.lastName} ${guest.firstName}`;
 
-    // 10 másodperces dupla leolvasás védelem
-    if (!input.forceDuplicate) {
+    const replay = input.idempotencyKey
+      ? state.checkIns.find((c) => c.idempotencyKey === input.idempotencyKey)
+      : undefined;
+    if (replay && replay.guestId !== guest.id) throw appError('COMMON.CONFLICT');
+
+    // A kulcs elsőbbséget élvez a tíz másodperces védelemmel és a felülbírálással szemben.
+    if (replay || !input.forceDuplicate) {
       const cooldownSince =
         now.getTime() - DUPLICATE_SCAN_COOLDOWN_SECONDS * 1000;
-      const recent = state.checkIns.find(
+      const recent = replay ?? state.checkIns.find(
         (c) =>
           c.guestId === guest.id &&
           c.status === CheckInStatus.SUCCESS &&
@@ -2329,10 +2337,28 @@ class MockStudioEngine {
         const priorService = priorServiceId
           ? state.services.find((s) => s.id === priorServiceId)
           : undefined;
-        const dupPayload: CheckInResultPayload = {
-          checkInId: recent.id,
+        const reason = replay
+          ? replay.reason ?? undefined
+          : `${guestFullName} már beléptetve az elmúlt ${DUPLICATE_SCAN_COOLDOWN_SECONDS} másodpercben (nem történt újabb levonás).`;
+        let checkInId = recent.id;
+        if (!replay && input.idempotencyKey) {
+          checkInId = `dup-${Date.now()}-${state.checkIns.length}`;
+          state.checkIns.unshift({
+            ...recent,
+            id: checkInId,
+            idempotencyKey: input.idempotencyKey,
+            status: CheckInStatus.DUPLICATE_SCAN,
+            visitId: null,
+            reason: reason ?? null,
+            createdAt: now.toISOString(),
+          });
+          this.save(state);
+        }
+        return {
+          checkInId,
+          replayed: replay ? true : undefined,
           mode: isCircuit ? 'CIRCUIT_GREETING' : 'TREATMENT_GREETING',
-          status: CheckInStatus.DUPLICATE_SCAN,
+          status: replay?.status ?? CheckInStatus.DUPLICATE_SCAN,
           guestId: guest.id,
           barcode: guest.barcode,
           guestName: guestFullName,
@@ -2350,13 +2376,11 @@ class MockStudioEngine {
               : (activePass?.remainingPasses ?? 0),
           totalPasses: activePass?.totalPasses ?? null,
           expirationDate: activePass?.expirationDate ?? null,
-          reason: `${guestFullName} már beléptetve az elmúlt ${DUPLICATE_SCAN_COOLDOWN_SECONDS} másodpercben (nem történt újabb levonás).`,
+          reason,
           warnings: [],
           suggestedRenewalTemplateId: activePass?.passTemplateId ?? null,
-          timestamp: now.toISOString(),
+          timestamp: replay?.createdAt ?? now.toISOString(),
         };
-        broadcastToLocalMonitors({ type: 'CHECKIN_RESULT', payload: dupPayload });
-        return dupPayload;
       }
     }
 
@@ -2451,8 +2475,9 @@ class MockStudioEngine {
       }
 
       const visitId = `vis-${Date.now()}`;
-      const checkInLog: LoggedCheckInDto = {
+      const checkInLog: MockCheckIn = {
         id: `chk-${Date.now()}`,
+        idempotencyKey: input.idempotencyKey,
         studioId: DEFAULT_STUDIO_ID,
         guestId: guest.id,
         guestName: guestFullName,
@@ -2570,8 +2595,9 @@ class MockStudioEngine {
       : ARRIVAL_DENIED_MESSAGES[entitlement.reason];
     const lastPass = passes[0];
 
-    const deniedLog: LoggedCheckInDto = {
+    const deniedLog: MockCheckIn = {
       id: `chk-${Date.now()}`,
+      idempotencyKey: input.idempotencyKey,
       studioId: DEFAULT_STUDIO_ID,
       guestId: guest.id,
       guestName: guestFullName,
@@ -3449,7 +3475,7 @@ class MockStudioEngine {
     const results: CheckInResultPayload[] = [];
     for (const item of items) {
       try {
-        results.push(this.scanCheckIn({ barcode: item.barcode }));
+        results.push(this.scanCheckIn(item));
       } catch (err) {
         results.push({
           status: CheckInStatus.DENIED,

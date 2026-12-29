@@ -24,6 +24,7 @@ describe('CheckInsService — Kritikus Beléptetési és Köredzés vs. Kezelés
 
   beforeEach(() => {
     txMock = {
+      $queryRaw: vi.fn(async () => [{ id: 'guest-1', scannedAt: new Date() }]),
       loggedCheckIn: {
         findUnique: vi.fn().mockResolvedValue(null),
         findFirst: vi.fn().mockResolvedValue(null),
@@ -471,6 +472,7 @@ describe('CheckInsService — Kritikus Beléptetési és Köredzés vs. Kezelés
 
     txMock.loggedCheckIn.findUnique.mockResolvedValue({
       id: 'existing-offline-checkin',
+      studioId: 'default-studio',
       status: 'SUCCESS',
       guestId: 'guest-1',
       createdAt: new Date(),
@@ -490,6 +492,7 @@ describe('CheckInsService — Kritikus Beléptetési és Köredzés vs. Kezelés
       'staff-1',
     );
     expect(idempotentRes.checkInId).toBe('existing-offline-checkin');
+    expect(monitorGatewayMock.emitCheckInResult).not.toHaveBeenCalled();
     expect(txMock.guestPass.updateMany).not.toHaveBeenCalled();
   });
 
@@ -1056,10 +1059,7 @@ describe('CheckInsService — Kritikus Beléptetési és Köredzés vs. Kezelés
         remainingPasses: 3,
       });
       expect(txMock.loggedCheckIn.create).not.toHaveBeenCalled();
-      expect(monitorGatewayMock.emitCheckInResult).toHaveBeenCalledWith(
-        expect.objectContaining({ mode: 'TREATMENT_GREETING', serviceCategory: 'COSMETIC' }),
-        'default-studio',
-      );
+      expect(monitorGatewayMock.emitCheckInResult).not.toHaveBeenCalled();
     });
 
     it('dupla beolvasás tagsággal történt köredzés után: köredzés a tagság szolgáltatásával', async () => {
@@ -1086,8 +1086,10 @@ describe('CheckInsService — Kritikus Beléptetési és Köredzés vs. Kezelés
     });
 
     it('idempotens visszajátszás: a korábbi belépés kategóriája', async () => {
+      txMock.$queryRaw.mockResolvedValue([{ id: 'guest-anna', scannedAt: new Date() }]);
       txMock.loggedCheckIn.findUnique.mockResolvedValue({
         id: 'offline-circuit',
+        studioId: 'default-studio',
         visitType: 'CIRCUIT_TRAINING',
         status: 'SUCCESS',
         guestId: 'guest-anna',
