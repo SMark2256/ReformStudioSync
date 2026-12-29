@@ -6,7 +6,7 @@ import {
   TodayDashboardDto,
 } from '@reform/shared';
 import { Plus, Ticket, UserCheck, Wallet } from 'lucide-react';
-import React, { useId } from 'react';
+import React, { useId, useRef } from 'react';
 import {
   Alert,
   AlertDescription,
@@ -86,7 +86,7 @@ export const ReceptionDeskTab: React.FC<ReceptionDeskTabProps> = ({
   onOpenFinance,
 }) => {
   const summaryTitleId = useId();
-  const fallbackGuest = lastIdentifiedGuest ?? guests[0] ?? null;
+  const barcodeInputRef = useRef<HTMLInputElement>(null);
 
   return (
     <div>
@@ -107,7 +107,9 @@ export const ReceptionDeskTab: React.FC<ReceptionDeskTabProps> = ({
                 size="sm"
                 title="Köredzés beléptetés (0 levonás) az utoljára azonosított vendégnek"
                 onClick={() => {
-                  if (fallbackGuest) onScan(fallbackGuest.barcode);
+                  // Azonosított vendég nélkül nem választunk helyette: a kódmezőbe lépünk.
+                  if (lastIdentifiedGuest) onScan(lastIdentifiedGuest.barcode);
+                  else barcodeInputRef.current?.focus();
                 }}
               >
                 <UserCheck aria-hidden strokeWidth={1.75} />
@@ -209,7 +211,7 @@ export const ReceptionDeskTab: React.FC<ReceptionDeskTabProps> = ({
 
         <div className="grid grid-cols-1 gap-4 md:gap-6 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
           <div className="min-w-0 space-y-4 md:space-y-6">
-            <BarcodeCheckInCard onScan={onScan} />
+            <BarcodeCheckInCard inputRef={barcodeInputRef} onScan={onScan} />
 
             <LastCheckInCard
               lastCheckIn={lastCheckIn}

@@ -173,6 +173,8 @@ export const DemoSandboxPage: React.FC = () => {
   const financeSummary = mockStudioEngine.getDailyFinanceSummary();
   // Ha a kiválasztott vendég eltűnt (pl. Reset), a választó üresre áll.
   const simulatorGuest = guests.find((g) => g.id === simulatorGuestId) ?? null;
+  const lastIdentifiedGuest =
+    guests.find((g) => g.id === lastCheckInResult?.guestId) ?? null;
 
   const deductPreselection = getTreatmentPreselection(
     deductModalState.treatmentOptions ?? [],
@@ -259,6 +261,7 @@ export const DemoSandboxPage: React.FC = () => {
         });
         // Alkalmas bérlet (TICKET-39): nincs belépés, a kezelésválasztó ablak nyílik meg.
         if (result.status === CheckInStatus.TREATMENT_SELECTION_REQUIRED) {
+          recordCheckInResult(result);
           notify.checkInResult(result);
           setDeductModalState({
             isOpen: true,
@@ -308,7 +311,7 @@ export const DemoSandboxPage: React.FC = () => {
 
   // Szinkronizáljuk a globális szkenner csatorna eredményét a beágyazott demo monitorral is
   useEffect(() => {
-    if (lastCheckInResult) {
+    if (lastCheckInResult && lastCheckInResult.status !== CheckInStatus.TREATMENT_SELECTION_REQUIRED) {
       showOnEmbeddedMonitor(lastCheckInResult);
       forceRender();
     }
@@ -466,6 +469,8 @@ export const DemoSandboxPage: React.FC = () => {
               }
             }}
             onOpenDigitalCard={(g) => setDigitalCardGuest(g)}
+            onOpenDeduct={(guest) => setDeductModalState({ isOpen: true, guest })}
+            onOpenPayment={(guest) => setPaymentModalState({ isOpen: true, guest })}
             onRefreshAll={forceRender}
           />
         ) : (
@@ -659,7 +664,7 @@ export const DemoSandboxPage: React.FC = () => {
                     variant="secondary"
                     size="sm"
                     onClick={() =>
-                      setDeductModalState({ isOpen: true, guest: guests[0] })
+                      setDeductModalState({ isOpen: true, guest: lastIdentifiedGuest })
                     }
                   >
                     <Ticket aria-hidden strokeWidth={1.75} />
@@ -669,7 +674,7 @@ export const DemoSandboxPage: React.FC = () => {
                     variant="secondary"
                     size="sm"
                     onClick={() =>
-                      setPaymentModalState({ isOpen: true, guest: guests[1] })
+                      setPaymentModalState({ isOpen: true, guest: lastIdentifiedGuest })
                     }
                   >
                     <Wallet aria-hidden strokeWidth={1.75} />

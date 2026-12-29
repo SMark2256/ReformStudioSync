@@ -5,7 +5,7 @@ import {
   PassStatus,
   PaymentMethod,
 } from '@reform/shared';
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useId, useRef, useState } from 'react';
 import {
   GuestPicker,
   getPassDebtView,
@@ -55,6 +55,30 @@ const passDefaultAmount = (pass: GuestPassDto | undefined) => {
   return debt?.kind === 'outstanding' ? debt.debtHuf : DEFAULT_AMOUNT_HUF;
 };
 
+const openDuesFor = (guest: GuestDto | null) =>
+  (guest?.memberships ?? []).flatMap((m) =>
+    (m.dues ?? []).filter(
+      (d) =>
+        d.status === MembershipDueStatus.PENDING ||
+        d.status === MembershipDueStatus.PARTIAL,
+    ),
+  );
+
+function initialPayment(guest: GuestDto | null, dueId?: string | null) {
+  const dues = openDuesFor(guest);
+  const due = dues.find((d) => d.id === dueId) ?? dues[0];
+  const passes = guest?.passes ?? [];
+  const pass =
+    passes.find((p) => getPassDebtView(p).kind === 'outstanding') ?? passes[0];
+  const targetType: TargetType = due ? 'DUE' : pass ? 'PASS' : 'CUSTOM';
+  return {
+    targetType,
+    selectedDueId: due?.id ?? '',
+    selectedPassId: due ? '' : pass?.id ?? '',
+    amountHuf: due?.remainingHuf ?? passDefaultAmount(pass),
+  };
+}
+
 interface RecordPaymentModalProps {
   isOpen: boolean;
   initialGuest: GuestDto | null;
@@ -72,8 +96,12 @@ interface RecordPaymentModalProps {
   }) => void;
 }
 
-export const RecordPaymentModal: React.FC<RecordPaymentModalProps> = ({
-  isOpen,
+export const RecordPaymentModal: React.FC<RecordPaymentModalProps> = (props) =>
+  props.isOpen ? (
+    <PaymentForm key={props.initialGuest?.id} {...props} />
+  ) : null;
+
+const PaymentForm: React.FC<RecordPaymentModalProps> = ({
   initialGuest,
   guests,
   preselectedDueId,
@@ -82,11 +110,14 @@ export const RecordPaymentModal: React.FC<RecordPaymentModalProps> = ({
   onConfirmPayment,
 }) => {
   const fieldId = useId();
-  const [selectedGuestId, setSelectedGuestId] = useState<string>('');
-  const [targetType, setTargetType] = useState<TargetType>('DUE');
-  const [selectedDueId, setSelectedDueId] = useState<string>('');
-  const [selectedPassId, setSelectedPassId] = useState<string>('');
-  const [amountHuf, setAmountHuf] = useState<number>(DEFAULT_AMOUNT_HUF);
+  const [selectedGuestId, setSelectedGuestId] = useState(initialGuest?.id ?? '');
+  const guestOptions = withSelectableGuest(guests, initialGuest);
+  const selectedGuest =
+    guestOptions.find((g) => g.id === selectedGuestId) ?? null;
+  const [payment, setPayment] = useState(() =>
+    initialPayment(selectedGuest, preselectedDueId),
+  );
+  const { targetType, selectedDueId, selectedPassId, amountHuf } = payment;
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(
     PaymentMethod.CASH,
   );
@@ -94,72 +125,34 @@ export const RecordPaymentModal: React.FC<RecordPaymentModalProps> = ({
   const [showAmountError, setShowAmountError] = useState(false);
   const amountInputRef = useRef<HTMLInputElement>(null);
 
-  const guestOptions = withSelectableGuest(guests, initialGuest);
-  const selectedGuest =
-    guestOptions.find((g) => g.id === selectedGuestId) ?? null;
+  const openDues = openDuesFor(selectedGuest);
+  const hasTarget =
+    targetType === 'CUSTOM' ||
+    (targetType === 'DUE' && openDues.some((d) => d.id === selectedDueId)) ||
+    (targetType === 'PASS' && selectedGuest?.passes?.some((p) => p.id === selectedPassId));
 
-  const openDues = (selectedGuest?.memberships ?? []).flatMap((m) =>
-    (m.dues ?? []).filter(
-      (d) =>
-        d.status === MembershipDueStatus.PENDING ||
-        d.status === MembershipDueStatus.PARTIAL,
-    ),
-  );
-
-  useEffect(() => {
-    if (!isOpen) return;
-    const g = initialGuest ?? guests[0] ?? null;
-    setSelectedGuestId(g?.id ?? '');
+  const selectGuest = (guestId: string) => {
+    if (guestId === selectedGuestId) return;
+    const guest = guestOptions.find((g) => g.id === guestId) ?? null;
+    setSelectedGuestId(guestId);
+    setPayment(initialPayment(guest));
+    setPaymentMethod(PaymentMethod.CASH);
     setNote('');
     setShowAmountError(false);
-  }, [isOpen, initialGuest]);
-
-  useEffect(() => {
-    if (!selectedGuest) return;
-    const dues = (selectedGuest.memberships ?? []).flatMap((m) =>
-      (m.dues ?? []).filter(
-        (d) =>
-          d.status === MembershipDueStatus.PENDING ||
-          d.status === MembershipDueStatus.PARTIAL,
-      ),
-    );
-    const chosenDue =
-      dues.find((d) => d.id === preselectedDueId) ?? dues[0] ?? null;
-
-    if (chosenDue) {
-      setTargetType('DUE');
-      setSelectedDueId(chosenDue.id);
-      setAmountHuf(chosenDue.remainingHuf);
-    } else if ((selectedGuest.passes ?? []).length > 0) {
-      // A hátralékos bérlet kerül előre, ha van ilyen.
-      const passes = selectedGuest.passes!;
-      const pass =
-        passes.find((p) => getPassDebtView(p).kind === 'outstanding') ??
-        passes[0];
-      setTargetType('PASS');
-      setSelectedPassId(pass.id);
-      setAmountHuf(passDefaultAmount(pass));
-    } else {
-      setTargetType('CUSTOM');
-      setAmountHuf(DEFAULT_AMOUNT_HUF);
-    }
-  }, [selectedGuestId, preselectedDueId]);
-
-  if (!isOpen) return null;
+  };
 
   const amountInvalid = showAmountError && !isValidAmount(amountHuf);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting || !selectedGuest || !hasTarget) return;
     if (!isValidAmount(amountHuf)) {
       setShowAmountError(true);
       amountInputRef.current?.focus();
       return;
     }
-    if (!selectedGuestId) return;
-
     onConfirmPayment({
-      guestId: selectedGuestId,
+      guestId: selectedGuest.id,
       amountHuf,
       paymentMethod,
       membershipDueId: targetType === 'DUE' ? selectedDueId || null : null,
@@ -181,15 +174,22 @@ export const RecordPaymentModal: React.FC<RecordPaymentModalProps> = ({
 
         <form
           onSubmit={handleSubmit}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && e.target instanceof HTMLInputElement && e.target.type === 'search') {
+              e.preventDefault();
+            }
+          }}
           noValidate
           className="flex min-h-0 flex-1 flex-col">
           <DialogBody className="space-y-4">
             <GuestPicker
               guests={guestOptions}
               value={selectedGuestId}
-              onChange={setSelectedGuestId}
+              onChange={selectGuest}
             />
 
+            {selectedGuest ? (
+            <div className="space-y-4">
             <div className={fieldGroupClassName}>
               <span
                 id={`${fieldId}-target`}
@@ -201,9 +201,11 @@ export const RecordPaymentModal: React.FC<RecordPaymentModalProps> = ({
                 type="single"
                 aria-labelledby={`${fieldId}-target`}
                 value={targetType}
-                onValueChange={(value) =>
-                  value && setTargetType(value as TargetType)
-                }
+                onValueChange={(value) => {
+                  if (value === 'DUE' || value === 'PASS' || value === 'CUSTOM') {
+                    setPayment({ ...payment, targetType: value });
+                  }
+                }}
               >
                 <ToggleGroupItem value="DUE">
                   Tagdíj ({openDues.length})
@@ -224,9 +226,8 @@ export const RecordPaymentModal: React.FC<RecordPaymentModalProps> = ({
                   <Select
                     value={selectedDueId}
                     onValueChange={(value) => {
-                      setSelectedDueId(value);
                       const d = openDues.find((x) => x.id === value);
-                      if (d) setAmountHuf(d.remainingHuf);
+                      if (d) setPayment({ ...payment, selectedDueId: value, amountHuf: d.remainingHuf });
                     }}
                   >
                     <SelectTrigger id={`${fieldId}-due`}>
@@ -251,12 +252,8 @@ export const RecordPaymentModal: React.FC<RecordPaymentModalProps> = ({
                 <Select
                   value={selectedPassId}
                   onValueChange={(value) => {
-                    setSelectedPassId(value);
-                    setAmountHuf(
-                      passDefaultAmount(
-                        selectedGuest?.passes?.find((p) => p.id === value),
-                      ),
-                    );
+                    const pass = selectedGuest.passes?.find((p) => p.id === value);
+                    if (pass) setPayment({ ...payment, selectedPassId: value, amountHuf: passDefaultAmount(pass) });
                   }}
                 >
                   <SelectTrigger id={`${fieldId}-pass`}>
@@ -296,7 +293,7 @@ export const RecordPaymentModal: React.FC<RecordPaymentModalProps> = ({
                   min={1}
                   required
                   value={amountHuf}
-                  onChange={(e) => setAmountHuf(Number(e.target.value))}
+                  onChange={(e) => setPayment({ ...payment, amountHuf: Number(e.target.value) })}
                   aria-invalid={amountInvalid}
                   aria-describedby={`${fieldId}-amount-hint`}
                   className="tabular-nums"
@@ -348,20 +345,26 @@ export const RecordPaymentModal: React.FC<RecordPaymentModalProps> = ({
                 ))}
               </ToggleGroup>
             </div>
+            </div>
+            ) : (
+              <p className="text-[13px] text-muted-foreground">
+                A befizetéshez válassz vendéget.
+              </p>
+            )}
           </DialogBody>
 
           <DialogFooter>
-            <DialogSummary
+            {selectedGuest && <DialogSummary
               label="Rögzítendő összeg"
               value={`${amountHuf.toLocaleString('hu-HU')} Ft`}
-            />
+            />}
             <Button variant="secondary" onClick={onClose}>
               Mégse
             </Button>
             <Button
               type="submit"
               variant="primary"
-              disabled={isSubmitting}
+              disabled={isSubmitting || !selectedGuest || !hasTarget}
             >
               {isSubmitting ? 'Rögzítés...' : 'Befizetés rögzítése'}
             </Button>

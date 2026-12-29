@@ -8,7 +8,7 @@ import {
   ServiceDto,
   womenOnlyAccess,
 } from '@reform/shared';
-import React, { useEffect, useId, useState } from 'react';
+import React, { useId, useState } from 'react';
 import {
   formatPassExpiry,
   GuestPicker,
@@ -61,8 +61,12 @@ interface DeductTreatmentModalProps {
   onOpenSellPass?: (guest: GuestDto) => void;
 }
 
-export const DeductTreatmentModal: React.FC<DeductTreatmentModalProps> = ({
-  isOpen,
+export const DeductTreatmentModal: React.FC<DeductTreatmentModalProps> = (props) =>
+  props.isOpen ? (
+    <DeductForm key={props.initialGuest?.id} {...props} />
+  ) : null;
+
+const DeductForm: React.FC<DeductTreatmentModalProps> = ({
   initialGuest,
   initialServiceId,
   initialPassId,
@@ -75,27 +79,20 @@ export const DeductTreatmentModal: React.FC<DeductTreatmentModalProps> = ({
   onOpenSellPass,
 }) => {
   const fieldId = useId();
-  const [selectedGuestId, setSelectedGuestId] = useState<string>('');
-  const [selectedServiceId, setSelectedServiceId] = useState<string>('');
-  const [selectedPassId, setSelectedPassId] = useState<string>('');
+  const [selectedGuestId, setSelectedGuestId] = useState(initialGuest?.id ?? '');
+  const [passId, setPassId] = useState(initialPassId);
   const [note, setNote] = useState<string>('');
   const [showErrors, setShowErrors] = useState(false);
 
   const treatmentServices = services.filter((s) => s.isActive);
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const g = initialGuest ?? guests[0] ?? null;
-    setSelectedGuestId(g?.id ?? '');
-    setNote('');
-    setShowErrors(false);
-
+  const [selectedServiceId, setSelectedServiceId] = useState(() => {
     const defaultService =
       treatmentServices.find((s) => s.id === initialServiceId) ??
       treatmentServices.find((s) => s.name.toLowerCase().includes('hypoxi')) ??
       treatmentServices[0];
-    setSelectedServiceId(defaultService?.id ?? '');
-  }, [isOpen, initialGuest, initialServiceId]);
+    return defaultService?.id ?? '';
+  });
 
   const guestOptions = withSelectableGuest(guests, initialGuest);
   const selectedGuest =
@@ -116,23 +113,10 @@ export const DeductTreatmentModal: React.FC<DeductTreatmentModalProps> = ({
       !isBlocked(p.serviceId),
   );
 
-  useEffect(() => {
-    if (!selectedGuest) {
-      setSelectedPassId('');
-      return;
-    }
-    const preselectedPass = activePasses.find((p) => p.id === initialPassId);
-    const matchingByService = activePasses.find(
-      (p) => p.serviceId && p.serviceId === selectedServiceId,
-    );
-    setSelectedPassId(
-      preselectedPass?.id ?? matchingByService?.id ?? activePasses[0]?.id ?? '',
-    );
-  }, [selectedGuestId, selectedServiceId, initialPassId]);
-
-  if (!isOpen) return null;
-
-  const selectedPass = activePasses.find((p) => p.id === selectedPassId);
+  const selectedPass =
+    activePasses.find((p) => p.id === passId) ??
+    activePasses.find((p) => p.serviceId === selectedServiceId) ??
+    activePasses[0];
   const selectedService = treatmentServices.find(
     (s) => s.id === selectedServiceId && !isBlocked(s.id),
   );
@@ -145,8 +129,8 @@ export const DeductTreatmentModal: React.FC<DeductTreatmentModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    // A gomb nem tiltott: hiányzó adatnál a mezők alatt jelenik meg, mi hiányzik.
-    if (!selectedGuest || !selectedPass || !selectedService) {
+    if (isSubmitting || !selectedGuest) return;
+    if (!selectedPass || !selectedService) {
       setShowErrors(true);
       return;
     }
@@ -159,7 +143,6 @@ export const DeductTreatmentModal: React.FC<DeductTreatmentModalProps> = ({
     });
   };
 
-  const guestError = showErrors && !selectedGuest;
   const serviceError = showErrors && !selectedService;
   const passError = showErrors && !!selectedGuest && !selectedPass;
 
@@ -180,19 +163,32 @@ export const DeductTreatmentModal: React.FC<DeductTreatmentModalProps> = ({
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
+        <form
+          onSubmit={handleSubmit}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && e.target instanceof HTMLInputElement && e.target.type === 'search') {
+              e.preventDefault();
+            }
+          }}
+          className="flex min-h-0 flex-1 flex-col"
+        >
           <DialogBody className="space-y-5">
-            {notice && (
+            {notice && selectedGuestId === initialGuest?.id && (
               <Alert>
                 <AlertDescription>{notice}</AlertDescription>
               </Alert>
             )}
 
-            <div className="flex flex-col gap-1.5">
               <GuestPicker
                 guests={guestOptions}
                 value={selectedGuestId}
-                onChange={setSelectedGuestId}
+                onChange={(guestId) => {
+                  if (guestId === selectedGuestId) return;
+                  setSelectedGuestId(guestId);
+                  setPassId(null);
+                  setNote('');
+                  setShowErrors(false);
+                }}
                 describeGuest={(g) =>
                   `${
                     (g.passes ?? []).filter(
@@ -200,21 +196,9 @@ export const DeductTreatmentModal: React.FC<DeductTreatmentModalProps> = ({
                     ).length
                   } aktív bérlet`
                 }
-                invalid={guestError}
-                describedBy={guestError ? `${fieldId}-guest-error` : undefined}
               />
-              {guestError && (
-                <p
-                  id={`${fieldId}-guest-error`}
-                  role="alert"
-                  className="text-xs text-destructive"
-                >
-                  Nincs kiválasztott vendég. Válaszd ki, kinek a bérletéből
-                  vonod le az alkalmat.
-                </p>
-              )}
-            </div>
-
+            {selectedGuest ? (
+            <div className="space-y-5">
             <div
               role="group"
               aria-labelledby={`${fieldId}-services`}
@@ -241,7 +225,10 @@ export const DeductTreatmentModal: React.FC<DeductTreatmentModalProps> = ({
                       variant="secondary"
                       aria-pressed={srv.id === selectedServiceId}
                       disabled={isBlocked(srv.id)}
-                      onClick={() => setSelectedServiceId(srv.id)}
+                      onClick={() => {
+                        if (srv.id !== selectedServiceId) setPassId(null);
+                        setSelectedServiceId(srv.id);
+                      }}
                       className={`${optionClassName} flex-col items-start gap-0.5 p-3 text-left`}
                     >
                       <span className="text-[13px] font-semibold text-foreground">
@@ -305,8 +292,8 @@ export const DeductTreatmentModal: React.FC<DeductTreatmentModalProps> = ({
                       <Button
                         key={p.id}
                         variant="secondary"
-                        aria-pressed={p.id === selectedPassId}
-                        onClick={() => setSelectedPassId(p.id)}
+                        aria-pressed={p.id === selectedPass?.id}
+                        onClick={() => setPassId(p.id)}
                         className={`${optionClassName} w-full flex-wrap justify-between gap-2 p-3 text-left`}
                       >
                         <span className="flex min-w-0 flex-col gap-0.5">
@@ -381,13 +368,19 @@ export const DeductTreatmentModal: React.FC<DeductTreatmentModalProps> = ({
                 </AlertDescription>
               </Alert>
             )}
+            </div>
+            ) : (
+              <p className="text-[13px] text-muted-foreground">
+                Válaszd ki, kinek a bérletéből vonod le az alkalmat.
+              </p>
+            )}
           </DialogBody>
 
           <DialogFooter>
             <Button variant="secondary" onClick={onClose}>
               Mégse
             </Button>
-            <Button type="submit" variant="primary" disabled={isSubmitting}>
+            <Button type="submit" variant="primary" disabled={isSubmitting || !selectedGuest}>
               {isSubmitting ? 'Levonás...' : '1 Alkalom Levonása & Üdvözlés'}
             </Button>
           </DialogFooter>

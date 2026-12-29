@@ -52,11 +52,14 @@ const TEST_CARDS = [
 
 interface BarcodeCheckInCardProps {
   onScan: (barcode: string) => void;
+  /** A kódmező; a Beléptetés gyorsgomb ide lép, ha még nincs azonosított vendég. */
+  inputRef?: React.Ref<HTMLInputElement>;
 }
 
 // Kézi vonalkódos beléptetés (a szkenner mellett); a tesztkártyák csak tesztkörnyezetben (TICKET-49).
 export const BarcodeCheckInCard: React.FC<BarcodeCheckInCardProps> = ({
   onScan,
+  inputRef,
 }) => {
   const isListening = useScannerChannelStore((state) => state.isListening);
   const [manualBarcode, setManualBarcode] = useState('');
@@ -118,6 +121,7 @@ export const BarcodeCheckInCard: React.FC<BarcodeCheckInCardProps> = ({
             Vonalkód vagy kártyaszám
           </Label>
           <Input
+            ref={inputRef}
             id={barcodeInputId}
             type="text"
             data-barcode-input="true"
