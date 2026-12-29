@@ -12,6 +12,11 @@ function amountInput(page: Page) {
   return paymentDialog(page).getByLabel('Fizetett összeg (Ft)');
 }
 
+async function openPaymentForAnna(page: Page) {
+  await page.getByRole('button', { name: 'Befizetés', exact: true }).click();
+  await paymentDialog(page).getByRole('button', { name: /#100001/ }).click();
+}
+
 async function submitPayment(page: Page) {
   await paymentDialog(page).getByRole('button', { name: SUBMIT_LABEL }).click();
 }
@@ -24,15 +29,14 @@ test.describe('Regresszió: TICKET-25 befizetés kerek összeggel', () => {
   });
 
   test('TICKET-25: 3000 Ft „Egyéb” befizetés a Recepcióról', async ({ page }) => {
-    await page.getByRole('button', { name: 'Befizetés', exact: true }).click();
-    await expect(paymentDialog(page)).toBeVisible();
+    await openPaymentForAnna(page);
 
     await paymentDialog(page).getByRole('radio', { name: 'Egyéb' }).click();
     await amountInput(page).fill('3000');
     await submitPayment(page);
 
     await expect(paymentDialog(page)).toBeHidden();
-    await expect(toasts(page)).toContainText('Befizetés rögzítve');
+    await expect(toasts(page)).toContainText('Befizetés rögzítve: Kovács Anna');
     await expect(toasts(page)).toContainText(/3\s?000 Ft/);
   });
 
@@ -43,6 +47,7 @@ test.describe('Regresszió: TICKET-25 befizetés kerek összeggel', () => {
     // Nagy Péter (#100002): 3 napja lejárt, 22 000 Ft-os havi tagdíj.
     await page.getByRole('button', { name: 'Nagy Péter befizetésének rögzítése' }).first().click();
     await expect(paymentDialog(page)).toBeVisible();
+    await expect(paymentDialog(page).getByRole('button', { pressed: true })).toContainText('#100002');
     await expect(amountInput(page)).toHaveValue('22000');
 
     await submitPayment(page);
@@ -53,7 +58,7 @@ test.describe('Regresszió: TICKET-25 befizetés kerek összeggel', () => {
   });
 
   test('TICKET-25: 0 Ft-nál hibaüzenet jelenik meg, és nem történik rögzítés', async ({ page }) => {
-    await page.getByRole('button', { name: 'Befizetés', exact: true }).click();
+    await openPaymentForAnna(page);
     await amountInput(page).fill('0');
     await submitPayment(page);
 

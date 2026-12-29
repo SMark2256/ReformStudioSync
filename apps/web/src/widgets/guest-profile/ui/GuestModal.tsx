@@ -289,6 +289,8 @@ interface GuestModalProps {
   onExtendPass?: (passId: string, additionalDays: number, note: string) => void;
   onToggleFreezePass?: (passId: string, note?: string) => void;
   onOpenDigitalCard?: (guest: GuestDto) => void;
+  onOpenDeduct: (guest: GuestDto) => void;
+  onOpenPayment: (guest: GuestDto) => void;
   onRefreshAll?: () => void;
 }
 
@@ -304,6 +306,8 @@ export const GuestModal: React.FC<GuestModalProps> = ({
   onExtendPass,
   onToggleFreezePass,
   onOpenDigitalCard,
+  onOpenDeduct,
+  onOpenPayment,
   onRefreshAll,
 }) => {
   const fieldId = useId();
@@ -1429,6 +1433,9 @@ export const GuestModal: React.FC<GuestModalProps> = ({
               <SectionTitle>
                 Kezelési előzmények (alkalomlevonások)
               </SectionTitle>
+              <Button variant="primary" onClick={() => onOpenDeduct(guest)}>
+                Alkalom levonása
+              </Button>
               <Field
                 id={id('reversalReason')}
                 label="Visszavonás indoka"
@@ -1517,9 +1524,14 @@ export const GuestModal: React.FC<GuestModalProps> = ({
         {/* BEFIZETÉSEK */}
         {guest && activeTab === 'payments' && (
           <div className="space-y-3">
-            <SectionTitle>
-              Pénzügyi tranzakciók ({guest.payments?.length ?? 0} db)
-            </SectionTitle>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <SectionTitle>
+                Pénzügyi tranzakciók ({guest.payments?.length ?? 0} db)
+              </SectionTitle>
+              <Button variant="primary" onClick={() => onOpenPayment(guest)}>
+                Befizetés
+              </Button>
+            </div>
             <div className="overflow-hidden rounded-md border border-border">
               <ResponsiveTable
                 caption="A vendég befizetései"

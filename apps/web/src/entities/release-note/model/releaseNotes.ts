@@ -109,6 +109,19 @@ export const getJiraIssueUrl = (jiraKey: string): string =>
 
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    id: 'v0.5-guest-quick-actions',
+    version: '0.5',
+    date: '2026-12-29',
+    kind: 'FIX',
+    title: 'Vendégválasztás befizetés és alkalomlevonás előtt',
+    summary:
+      'Beolvasás nélkül előbb válassz vendéget a recepción. Beolvasás után vagy a vendég adatlapjáról indítva a megfelelő vendég már ki van jelölve.',
+    details: [
+      'A Beléptetés gyorsgomb azonosított vendég nélkül senkit nem léptet be, hanem a kódmezőbe lép.',
+    ],
+    jiraKey: 'TICKET-71',
+  },
+  {
     id: 'v0.5-booking-week-fits',
     version: '0.5',
     date: '2026-12-29',

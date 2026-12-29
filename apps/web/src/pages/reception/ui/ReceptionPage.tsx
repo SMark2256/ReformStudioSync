@@ -325,19 +325,23 @@ export const ReceptionPage: React.FC = () => {
     if (!request) return;
     clearTreatmentSelection();
     if (!request.guestId) return;
+    // A vendéget már azonosítottuk, akkor is, ha a levonást később megszakítják.
+    setLastCheckIn(request);
     api
       .getGuest(request.guestId)
-      .then((guest) =>
+      .then((guest) => {
+        if (useScannerChannelStore.getState().lastCheckInResult !== request) return;
+        setPaymentModalState({ isOpen: false, guest: null });
         setDeductModalState({
           isOpen: true,
           guest,
           treatmentOptions: request.treatmentOptions ?? [],
-        }),
-      )
+        });
+      })
       .catch((err) =>
         handleAppError(err, { title: 'A vendég bérletei nem tölthetők be' }),
       );
-  }, [pendingTreatmentSelection, clearTreatmentSelection]);
+  }, [pendingTreatmentSelection, clearTreatmentSelection, setLastCheckIn]);
 
   // Online / Offline listener + automatic FIFO queue sync
   useEffect(() => {
@@ -579,6 +583,8 @@ export const ReceptionPage: React.FC = () => {
               toggleFreezeMutation.mutate({ passId, note })
             }
             onOpenDigitalCard={(g) => setDigitalCardGuest(g)}
+            onOpenDeduct={(guest) => setDeductModalState({ isOpen: true, guest })}
+            onOpenPayment={(guest) => setPaymentModalState({ isOpen: true, guest })}
             onRefreshAll={refreshAll}
           />
         ) : (
@@ -645,10 +651,7 @@ export const ReceptionPage: React.FC = () => {
             onRecordPayment={(guestId, dueId) =>
               setPaymentModalState({
                 isOpen: true,
-                guest:
-                  (guestId
-                    ? guestsQuery.data?.find((g) => g.id === guestId)
-                    : guestsQuery.data?.[0]) ?? null,
+                guest: guestList.find((g) => g.id === guestId) ?? null,
                 preselectedDueId: dueId,
               })
             }
