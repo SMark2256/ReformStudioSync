@@ -1,5 +1,4 @@
 import {
-  addDaysToDayKey,
   type BookingRuleSettings,
   type HolidayOverrideInput,
   resolveDayHours,
@@ -19,20 +18,18 @@ export const DAY_TICKET_TOTAL_PASSES = 1;
 export const DAY_TICKET_DURATION_DAYS = 1;
 
 /**
- * A napijegy lejárata a vásárlás pillanatából:
- * - nyitvatartási napon a nap zárása;
- * - zárt napon (hétvége, ünnep, rendkívüli zárás), vagy ha a zárás már elmúlt, a nap vége
- *   (23:59:59.999, Europe/Budapest), hogy a kiadott jegy aznap még felhasználható legyen.
+ * A napijegy lejárata a vásárlás pillanatából: a nap zárása. Zárt napon (hétvége, ünnep,
+ * rendkívüli zárás) és zárástól `null`: ilyenkor napijegy nem adható el (TICKET-78), mert a vendég
+ * már nem tudná felhasználni.
  */
 export function dayTicketValidUntil(
   soldAt: Date,
   settings: Pick<BookingRuleSettings, 'openingHours'>,
   overrides: readonly HolidayOverrideInput[] = [],
-): Date {
+): Date | null {
   const dayKey = toStudioDayKey(soldAt);
-  const endOfDay = new Date(studioDateTime(addDaysToDayKey(dayKey, 1), 0).getTime() - 1);
   const { hours } = resolveDayHours(dayKey, settings, overrides);
-  if (!hours) return endOfDay;
+  if (!hours) return null;
   const closing = studioDateTime(dayKey, hours.closesAt);
-  return closing.getTime() > soldAt.getTime() ? closing : endOfDay;
+  return closing.getTime() > soldAt.getTime() ? closing : null;
 }

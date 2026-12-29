@@ -87,7 +87,8 @@ export const SellPassModal: React.FC<SellPassModalProps> = ({
   const selectedGuest =
     guestOptions.find((g) => g.id === selectedGuestId) ?? null;
 
-  const activeTemplates = templates.filter((t) => t.isActive);
+  // Kezelés nélküli régi sablon nem adható el (TICKET-78, a szerver is elutasítja).
+  const activeTemplates = templates.filter((t) => t.isActive && t.serviceId);
   // Csak nőknek szóló bérlet férfi vendégnek nem adható el (TICKET-42, a szerver is ellenőrzi).
   const sellableFor = (guest: GuestDto | null) =>
     activeTemplates.filter(
@@ -206,6 +207,9 @@ export const SellPassModal: React.FC<SellPassModalProps> = ({
                   >
                     <span className="text-[13px] font-semibold text-foreground">
                       {tpl.name}
+                    </span>
+                    <span className="text-xs font-normal text-muted-foreground">
+                      Erre szól: {tpl.serviceName}
                     </span>
                     {isBlocked(tpl) && (
                       <span className="text-xs font-normal text-muted-foreground">

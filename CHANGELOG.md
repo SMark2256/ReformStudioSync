@@ -16,6 +16,7 @@ A verziók a legújabbtól a legrégebbiig. A `demo` ágon gyűlő változások 
 - **Vendégválasztás befizetés, levonás és beléptetés előtt:** beolvasás nélkül a Befizetés és az Alkalom levonása ablak üres vendégválasztóval nyílik, a Beléptetés gyorsgomb pedig a kódmezőbe lép; eddig a lista első vendégét választották. Az adatlapról is indítható befizetés és levonás. (TICKET-71)
 - **Egy belépés, egy üdvözlés:** ugyanazon kártya egyidejű beolvasásaiból egy látogatás rögzül, és a monitor egyszer köszön; az offline sor ismételt beküldése sem duplázza a belépést. (TICKET-79)
 - **Megszakadt eladás dupla könyvelés nélkül:** a bérlet- vagy jegyeladás újrapróbálása ugyanazzal a kulccsal megy, így egy bérlet és egy befizetés keletkezik; két külön vásárlás továbbra is két tétel. (TICKET-80)
+- **Bérlet csak a saját kezelésére:** új bérletsablonhoz kötelező a kezelés, kezelés nélküli sablon nem adható el; a Reformer-bérletek és a napijegy a Reformer Pilatesre szólnak. Napijegy zárt napon és zárás után nem adható el. Levonásnál a vendég bérletének kezelése a kijelölt, nem az első a listában. (TICKET-78)
 
 ## v0.4 — 2026-12-13
 

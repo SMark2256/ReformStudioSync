@@ -69,9 +69,23 @@ describe('mock-engine — napijegy (TICKET-7)', () => {
     expect(stored?.validUntil).toBe('2026-11-26T19:00:00.000Z');
   });
 
-  it('zárt napon (szombat) a nap végéig érvényes', () => {
-    vi.setSystemTime(new Date('2026-11-28T10:00:00.000Z'));
-    expect(sellDayTicket().validUntil).toBe('2026-11-28T22:59:59.999Z');
+  it('zárt napon (szombat) és zárás után nem adható el, a kassza nem változik (TICKET-78)', () => {
+    for (const closed of ['2026-11-28T10:00:00.000Z', '2026-11-26T18:00:00.000Z']) {
+      vi.setSystemTime(new Date(closed));
+      const before = mockStudioEngine.getDailyFinanceSummary().totalRevenue;
+      expect(errorOf(sellDayTicket)).toMatchObject({ code: 'PASS.DAY_TICKET_CLOSED' });
+      expect(mockStudioEngine.getDailyFinanceSummary().totalRevenue).toBe(before);
+    }
+  });
+
+  it('sablon csak létező kezeléssel vehető fel (TICKET-78)', () => {
+    const template = { name: 'Új', type: PassType.OCCASION_BASED, totalPasses: 5, durationDays: 30, price: 1000 };
+    expect(errorOf(() => mockStudioEngine.createTemplate(template))).toMatchObject({
+      code: 'PASS.TEMPLATE_SERVICE_REQUIRED',
+    });
+    expect(mockStudioEngine.createTemplate({ ...template, serviceId: 'srv-reformer' })).toMatchObject({
+      serviceName: 'Reformer Pilates',
+    });
   });
 
   it('nem hosszabbítható és nem fagyasztható: PASS.DAY_TICKET_FIXED', () => {

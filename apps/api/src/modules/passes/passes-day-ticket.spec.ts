@@ -16,8 +16,8 @@ describe('PassesService — napijegy (TICKET-7)', () => {
   const dayTemplate = {
     id: 'tpl-day',
     studioId: 'default-studio',
-    serviceId: null,
-    service: null,
+    serviceId: 'srv-reformer',
+    service: { id: 'srv-reformer', womenOnly: false },
     name: '1 Alkalmas Napijegy',
     type: 'DAY_TICKET',
     totalPasses: 1,
@@ -98,6 +98,11 @@ describe('PassesService — napijegy (TICKET-7)', () => {
     prismaMock = {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       $transaction: vi.fn(async (cb: any) => cb(txMock)),
+      service: {
+        findFirst: vi.fn(async ({ where }: { where: { id: string } }) =>
+          where.id === 'srv-reformer' ? { id: 'srv-reformer' } : null,
+        ),
+      },
       passTemplate: {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         create: vi.fn(async ({ data }: { data: any }) => ({
@@ -182,6 +187,7 @@ describe('PassesService — napijegy (TICKET-7)', () => {
   it('napijegy sablon: mindig 1 alkalom, 1 nap, a küldött értékektől függetlenül', async () => {
     const tpl = await passesService.createTemplate({
       name: 'Napijegy',
+      serviceId: 'srv-reformer',
       type: PassType.DAY_TICKET,
       totalPasses: 5,
       durationDays: 30,
@@ -194,6 +200,26 @@ describe('PassesService — napijegy (TICKET-7)', () => {
       durationDays: 1,
     });
     expect(tpl.totalPasses).toBe(1);
+  });
+
+  it('sablon kezelés nélkül vagy ismeretlen kezeléssel nem vehető fel (TICKET-78)', async () => {
+    const template = { name: 'X', type: PassType.OCCASION_BASED, totalPasses: 5, durationDays: 30, price: 1000 };
+    for (const serviceId of [undefined, null, 'masik-studio-kezelese']) {
+      await expect(passesService.createTemplate({ ...template, serviceId })).rejects.toMatchObject({
+        code: 'PASS.TEMPLATE_SERVICE_REQUIRED',
+      });
+    }
+    expect(prismaMock.passTemplate.create).not.toHaveBeenCalled();
+  });
+
+  it('kezelés nélküli régi sablon és zárás utáni napijegy: nincs eladás, nincs befizetés (TICKET-78)', async () => {
+    txMock.passTemplate.findFirst.mockResolvedValueOnce({ ...dayTemplate, serviceId: null, service: null });
+    await expect(sell()).rejects.toMatchObject({ code: 'PASS.TEMPLATE_WITHOUT_SERVICE' });
+
+    vi.setSystemTime(new Date('2026-11-26T18:00:00.000Z'));
+    await expect(sell()).rejects.toMatchObject({ code: 'PASS.DAY_TICKET_CLOSED' });
+    expect(txMock.guestPass.create).not.toHaveBeenCalled();
+    expect(txMock.payment.create).not.toHaveBeenCalled();
   });
 
   it('napijegy nem hosszabbítható: PASS.DAY_TICKET_FIXED, nem módosul', async () => {

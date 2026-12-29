@@ -91,6 +91,7 @@ describe('PassesService & FinanceService — Kritikus Bérlet, Kezeléslevonás,
     txMock.passTemplate.findFirst.mockResolvedValue({
       id: 'tpl-10',
       studioId: 'default-studio',
+      serviceId: 'srv-reformer',
       name: '10 Alkalmas Reformer Bérlet',
       type: 'OCCASION_BASED',
       totalPasses: 10,

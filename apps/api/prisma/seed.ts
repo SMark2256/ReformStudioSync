@@ -107,12 +107,12 @@ const TEMPLATES: {
   durationDays: number;
   price: number;
 }[] = [
-  // Az eredeti seed sablonjai (szolgáltatáshoz nem kötöttek).
+  // Az eredeti seed sablonjai: a Reformer Pilatesre szólnak (TICKET-78).
   // Napijegy (TICKET-7): a vásárlás napján zárásig érvényes; a `durationDays` nem számít.
-  { name: '1 Alkalmas Napijegy', serviceName: null, type: PassType.DAY_TICKET, totalPasses: 1, durationDays: 1, price: 6500 },
-  { name: '5 Alkalmas Reformer Bérlet', serviceName: null, type: PassType.OCCASION_BASED, totalPasses: 5, durationDays: 35, price: 29000 },
-  { name: '10 Alkalmas Reformer Bérlet', serviceName: null, type: PassType.OCCASION_BASED, totalPasses: 10, durationDays: 60, price: 54000 },
-  { name: 'Havi Korlátlan Reformer Bérlet', serviceName: null, type: PassType.TIME_BASED, totalPasses: null, durationDays: 30, price: 69000 },
+  { name: '1 Alkalmas Napijegy', serviceName: 'Reformer Pilates', type: PassType.DAY_TICKET, totalPasses: 1, durationDays: 1, price: 6500 },
+  { name: '5 Alkalmas Reformer Bérlet', serviceName: 'Reformer Pilates', type: PassType.OCCASION_BASED, totalPasses: 5, durationDays: 35, price: 29000 },
+  { name: '10 Alkalmas Reformer Bérlet', serviceName: 'Reformer Pilates', type: PassType.OCCASION_BASED, totalPasses: 10, durationDays: 60, price: 54000 },
+  { name: 'Havi Korlátlan Reformer Bérlet', serviceName: 'Reformer Pilates', type: PassType.TIME_BASED, totalPasses: null, durationDays: 30, price: 69000 },
   // A mock sablonjai.
   { name: '10 Alkalmas Hypoxi Bérlet', serviceName: 'Hypoxi', type: PassType.OCCASION_BASED, totalPasses: 10, durationDays: 60, price: 79000 },
   { name: '5 Alkalmas Alakformáló / Kavitációs Bérlet', serviceName: 'Ultrahangos Kavitációs Zsírbontás', type: PassType.OCCASION_BASED, totalPasses: 5, durationDays: 45, price: 49000 },

@@ -49,7 +49,9 @@ export class CreatePassTemplateDto {
   @IsNotEmpty({ message: 'A bérletsablon nevének megadása kötelező.' })
   name: string;
 
-  @ApiPropertyOptional({ description: 'Kapcsolódó szolgáltatás azonosítója' })
+  @ApiPropertyOptional({
+    description: 'A szolgáltatás, amelyre a bérlet szól. Kötelező (TICKET-78), hiánya érthető hibát ad.',
+  })
   @IsOptional()
   @IsString()
   serviceId?: string | null;

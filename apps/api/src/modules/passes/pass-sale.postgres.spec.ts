@@ -28,8 +28,9 @@ describe.runIf(process.env.TEST_POSTGRES === '1')('TICKET-80 – PostgreSQL', ()
       env: { ...process.env, DATABASE_URL: url, DIRECT_URL: url },
     });
     await db.user.create({ data: { id: staff, name: 'Teszt', email: 'test@example.invalid' } });
+    const service = await db.service.create({ data: { name: 'Próba', category: 'BODY_SHAPING' } });
     const template = await db.passTemplate.create({
-      data: { name: 'Próbajegy', type: 'OCCASION_BASED', totalPasses: 1, durationDays: 1, price: PRICE },
+      data: { serviceId: service.id, name: 'Próbajegy', type: 'OCCASION_BASED', totalPasses: 1, durationDays: 1, price: PRICE },
     });
     passTemplateId = template.id;
     await peer.$connect();

@@ -17,13 +17,13 @@ const DEFAULTS = { openingHours: DEFAULT_OPENING_HOURS };
 describe('dayTicketValidUntil — napijegy lejárata', () => {
   it('nyitvatartási napon a nap zárása (csütörtök 19:00, téli idő: 18:00 UTC)', () => {
     expect(
-      dayTicketValidUntil(new Date('2026-11-26T09:15:00.000Z'), DEFAULTS).toISOString(),
+      dayTicketValidUntil(new Date('2026-11-26T09:15:00.000Z'), DEFAULTS)?.toISOString(),
     ).toBe('2026-11-26T18:00:00.000Z');
   });
 
   it('nyári időszámításban is helyi 19:00 (17:00 UTC)', () => {
     expect(
-      dayTicketValidUntil(new Date('2026-07-15T06:00:00.000Z'), DEFAULTS).toISOString(),
+      dayTicketValidUntil(new Date('2026-07-15T06:00:00.000Z'), DEFAULTS)?.toISOString(),
     ).toBe('2026-07-15T17:00:00.000Z');
   });
 
@@ -31,30 +31,28 @@ describe('dayTicketValidUntil — napijegy lejárata', () => {
     const openingHours: WeeklyOpeningHours = [...DEFAULT_OPENING_HOURS];
     openingHours[3] = { opensAt: 7 * 60, closesAt: 20 * 60, lastStartAt: 19 * 60 };
     expect(
-      dayTicketValidUntil(new Date('2026-11-26T09:15:00.000Z'), { openingHours }).toISOString(),
+      dayTicketValidUntil(new Date('2026-11-26T09:15:00.000Z'), { openingHours })?.toISOString(),
     ).toBe('2026-11-26T19:00:00.000Z');
   });
 
-  it('zárt napon (hétvége) a nap végéig érvényes', () => {
-    expect(
-      dayTicketValidUntil(new Date('2026-11-28T10:00:00.000Z'), DEFAULTS).toISOString(),
-    ).toBe('2026-11-28T22:59:59.999Z');
+  it('zárt napon (hétvége) nem adható el', () => {
+    expect(dayTicketValidUntil(new Date('2026-11-28T10:00:00.000Z'), DEFAULTS)).toBeNull();
   });
 
-  it('munkaszüneti napon a nap vége, recepciós nyitva-felülírással a heti zárás', () => {
+  it('munkaszüneti napon nem adható el, recepciós nyitva-felülírással a heti zárásig szól', () => {
     const christmas = new Date('2026-12-25T09:00:00.000Z');
-    expect(dayTicketValidUntil(christmas, DEFAULTS).toISOString()).toBe(
-      '2026-12-25T22:59:59.999Z',
-    );
+    expect(dayTicketValidUntil(christmas, DEFAULTS)).toBeNull();
     expect(
-      dayTicketValidUntil(christmas, DEFAULTS, [{ dayKey: '2026-12-25', isOpen: true }]).toISOString(),
+      dayTicketValidUntil(christmas, DEFAULTS, [{ dayKey: '2026-12-25', isOpen: true }])?.toISOString(),
     ).toBe('2026-12-25T18:00:00.000Z');
   });
 
-  it('zárás utáni eladásnál a nap végéig érvényes (ne járjon le azonnal)', () => {
-    expect(
-      dayTicketValidUntil(new Date('2026-11-26T18:30:00.000Z'), DEFAULTS).toISOString(),
-    ).toBe('2026-11-26T22:59:59.999Z');
+  it('zárás előtt egy perccel még eladható, pontosan záráskor és utána már nem', () => {
+    expect(dayTicketValidUntil(new Date('2026-11-26T17:59:00.000Z'), DEFAULTS)?.toISOString()).toBe(
+      '2026-11-26T18:00:00.000Z',
+    );
+    expect(dayTicketValidUntil(new Date('2026-11-26T18:00:00.000Z'), DEFAULTS)).toBeNull();
+    expect(dayTicketValidUntil(new Date('2026-11-26T18:30:00.000Z'), DEFAULTS)).toBeNull();
   });
 });
 
