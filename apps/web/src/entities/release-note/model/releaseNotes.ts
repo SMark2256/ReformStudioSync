@@ -109,6 +109,21 @@ export const getJiraIssueUrl = (jiraKey: string): string =>
 
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    id: 'v0.5-pass-only-for-its-service',
+    version: '0.5',
+    date: '2026-12-29',
+    kind: 'FIX',
+    title: 'A bérlet és a napijegy csak a saját kezelésére használható',
+    summary:
+      'Minden bérletnél látszik, melyik kezelésre szól. A Reformer-bérletek és a napijegy a Reformer Pilatesre érvényesek, másra nem vonható le belőlük alkalom.',
+    details: [
+      'Új bérletsablonnál az adminnak meg kell adnia a kezelést; a listában és az eladáskor is látszik.',
+      'Napijegy zárt napon és zárás után nem adható el.',
+      'Alkalom levonásakor a vendég bérletének kezelése van kijelölve. Ha többféle bérlete van, te választod ki, melyikre jött.',
+    ],
+    jiraKey: 'TICKET-78',
+  },
+  {
     id: 'v0.5-sale-recorded-once',
     version: '0.5',
     date: '2026-12-29',

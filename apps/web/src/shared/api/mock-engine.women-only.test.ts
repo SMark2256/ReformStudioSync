@@ -89,10 +89,9 @@ describe('mock-engine — csak nőknek szóló köredzés (TICKET-42)', () => {
   });
 
   it('kezeléslevonás: férfi vendég csak nőknek szóló kezelésre elutasítva, más kezelésre levonható', () => {
-    // Szolgáltatáshoz nem kötött alkalmas bérlet: bármely kezelésre levonható lenne.
     const template = mockStudioEngine.createTemplate({
-      name: '5 Alkalmas Általános Bérlet',
-      serviceId: null,
+      name: '5 Alkalmas Hypoxi Bérlet',
+      serviceId: 'srv-hypoxi',
       type: PassType.OCCASION_BASED,
       totalPasses: 5,
       durationDays: 30,
@@ -112,7 +111,7 @@ describe('mock-engine — csak nőknek szóló köredzés (TICKET-42)', () => {
           serviceId: 'srv-circuit',
         }),
       ),
-    ).toMatchObject({ code: 'CHECKIN.WOMEN_ONLY' });
+    ).toMatchObject({ code: 'PASS.SERVICE_MISMATCH' });
 
     const res = mockStudioEngine.deductPassUsage({
       guestId: 'guest-2',

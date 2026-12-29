@@ -178,13 +178,20 @@ export class PassesService {
     if (dto.type === PassType.OCCASION_BASED && !dto.totalPasses) {
       throw appError('PASS.TEMPLATE_TOTAL_REQUIRED');
     }
+    // A bérlet csak arra használható, amire eladták (TICKET-78): kezelés nélkül nincs új sablon.
+    const service = dto.serviceId
+      ? await this.prisma.service.findFirst({
+          where: { id: dto.serviceId, studioId, isActive: true },
+        })
+      : null;
+    if (!service) throw appError('PASS.TEMPLATE_SERVICE_REQUIRED');
     // Napijegy: mindig egy alkalom, az érvényességet eladáskor a zárás adja (TICKET-7).
     const isDayTicket = dto.type === PassType.DAY_TICKET;
 
     const created = await this.prisma.passTemplate.create({
       data: {
         studioId,
-        serviceId: dto.serviceId || null,
+        serviceId: service.id,
         name: dto.name.trim(),
         type: dto.type,
         totalPasses: isDayTicket
@@ -324,6 +331,8 @@ export class PassesService {
           message: 'A kiválasztott bérletsablon nem található vagy inaktív.',
         });
       }
+      // Régi sablon kezelés nélkül: bármire levonható lenne, ezért nem adható el (TICKET-78).
+      if (!template.serviceId) throw appError('PASS.TEMPLATE_WITHOUT_SERVICE');
       // Csak nőknek szóló bérlet férfi vendégnek nem adható el (TICKET-42).
       if (
         womenOnlyAccess(guest.gender, template.service?.womenOnly) === 'DENIED'
@@ -341,6 +350,7 @@ export class PassesService {
       if (template.type === 'DAY_TICKET') {
         startDate = new Date();
         validUntil = await this.dayTicketExpiry(tx, studioId, startDate);
+        if (!validUntil) throw appError('PASS.DAY_TICKET_CLOSED');
         expirationDate = validUntil;
       }
       const amount =
@@ -863,13 +873,13 @@ export class PassesService {
 
   /**
    * A napijegy lejárata: a vásárlás napjának zárása a foglalási modul nyitvatartásából (heti
-   * nyitvatartás és az aznapi munkaszüneti/zárási felülírás), zárt napon a nap vége (TICKET-7).
+   * nyitvatartás és az aznapi munkaszüneti/zárási felülírás); zárt napon és zárástól `null`.
    */
   private async dayTicketExpiry(
     tx: Tx,
     studioId: string,
     soldAt: Date,
-  ): Promise<Date> {
+  ): Promise<Date | null> {
     const [settings, overrides] = await Promise.all([
       loadBookingSettings(tx, studioId),
       tx.bookingHolidayOverride.findMany({

@@ -32,7 +32,7 @@ describe('PassesService — csak nőknek szóló bérlet és kezelés (TICKET-42
   const template = (service: typeof circuitService | null) => ({
     id: 'tpl-1',
     studioId: 'default-studio',
-    serviceId: service?.id ?? null,
+    serviceId: service?.id ?? 'srv-hypoxi',
     service,
     name: service ? 'Havi Korlátlan Köredzés Bérlet' : '10 Alkalmas Bérlet',
     type: service ? 'TIME_BASED' : 'OCCASION_BASED',

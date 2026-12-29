@@ -325,7 +325,7 @@ A **Csak nőknek** jelölésű szolgáltatás (pl. női köredzés) bérlete és
 5. **Részletfizetés:** ha a vendég most csak egy részt fizet, jelöld be a **Részletfizetés (most csak egy részt fizet)** négyzetet, és add meg a **Most fizetett összeg (Ft)** értéket. A ki nem fizetett rész hátralékként a bérlethez kerül, és a vendég adatlapján látszik.
 6. Kattints a **Bérlet Eladása & Fizetés** gombra. A bérlet azonnal aktív, az összeg a napi kasszába kerül.
 
-**Napijegy:** 1 alkalom, a vásárlás napján zárásig érvényes (a nyitvatartás szerint).
+**Napijegy:** 1 alkalom, a vásárlás napján zárásig érvényes (a nyitvatartás szerint). Zárt napon és zárás után nem adható el.
 
 ### 6.2. Hogyan rögzítek befizetést?
 
@@ -360,7 +360,7 @@ Oldalsáv → **Bérletek és termékek**.
 
 A recepció itt csak olvas: látja a bérletsablonok és a szolgáltatások listáját (ár, alkalom, érvényesség, időtartam), de az **Új bérletsablon** és az **Új szolgáltatás** gomb csak az adminnak jelenik meg.
 
-- **Bérletsablonok** → új sablon: **Típus** (**Alkalom alapú**, **Időkorlátos, korlátlan**, **Napijegy**), **Alkalmak száma**, **Érvényesség (nap)**, **Ár (Ft)** → **Bérletsablon hozzáadása**.
+- **Bérletsablonok** → új sablon: **Melyik kezelésre szól** (kötelező; a bérletből csak erre vonható le alkalom), **Típus** (**Alkalom alapú**, **Időkorlátos, korlátlan**, **Napijegy**), **Alkalmak száma**, **Érvényesség (nap)**, **Ár (Ft)** → **Bérletsablon hozzáadása**.
 - **Szolgáltatások és kezelések** → új szolgáltatás: kategória, **Időtartam (perc)**, **Listaár (Ft)**, és ha kell, **Csak nőknek** → **Szolgáltatás hozzáadása**.
 
 ---

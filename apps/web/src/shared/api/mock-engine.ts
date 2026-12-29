@@ -1758,14 +1758,15 @@ class MockStudioEngine {
     price: number;
   }): PassTemplateDto {
     const state = this.load();
-    const service = state.services.find((s) => s.id === input.serviceId);
+    const service = state.services.find((s) => s.id === input.serviceId && s.isActive);
+    if (!service) throw appError('PASS.TEMPLATE_SERVICE_REQUIRED');
     // Napijegy: mindig egy alkalom, az érvényességet eladáskor a zárás adja (mint az API-n, TICKET-7).
     const isDayTicket = input.type === PassType.DAY_TICKET;
     const tpl: PassTemplateDto = {
       id: `tpl-${Date.now()}`,
       studioId: DEFAULT_STUDIO_ID,
-      serviceId: service?.id ?? null,
-      serviceName: service?.name ?? null,
+      serviceId: service.id,
+      serviceName: service.name,
       name: input.name.trim(),
       type: input.type,
       totalPasses: isDayTicket
@@ -1848,6 +1849,7 @@ class MockStudioEngine {
         message: 'A kiválasztott bérletsablon nem található.',
       });
     }
+    if (!template.serviceId) throw appError('PASS.TEMPLATE_WITHOUT_SERVICE');
     // Csak nőknek szóló bérlet férfi vendégnek nem adható el (TICKET-42, mint az API-n).
     const templateService = state.services.find(
       (s) => s.id === template.serviceId,
@@ -1862,6 +1864,9 @@ class MockStudioEngine {
       template.type === PassType.DAY_TICKET
         ? dayTicketValidUntil(now, ...this.studioHours())
         : null;
+    if (template.type === PassType.DAY_TICKET && !validUntil) {
+      throw appError('PASS.DAY_TICKET_CLOSED');
+    }
     const exp =
       validUntil ??
       new Date(now.getTime() + template.durationDays * 24 * 60 * 60 * 1000);

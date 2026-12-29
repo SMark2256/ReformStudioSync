@@ -95,9 +95,14 @@ test.describe('TICKET-71: a gyorsművelet mindig a kiválasztott vendéghez tart
     await expect(quickSearchRow(page, '100003')).toContainText('Reformer Bérlet (2 alk.)');
     await quickAction(page, deduct).click();
     await guestResults(page).getByRole('button', { name: /#100001/ }).click();
+    // Annának többféle bérlete van: a kezelést a recepciós választja ki (TICKET-78).
+    await expect(dialog.getByText(/több kezelésre is van bérlete/)).toBeVisible();
+    await dialog.getByRole('button', { name: /^Hypoxi/ }).click();
     await expect(dialog.getByRole('button', { name: /Jelenlegi egyenleg 7 \/ 10/, pressed: true })).toBeVisible();
     await guestResults(page).getByRole('button', { name: /#100003/ }).click();
     await expect(dialog.getByText('10 Alkalmas Hypoxi Bérlet')).toHaveCount(0);
+    await dialog.getByRole('button', { name: /^Hypoxi/ }).click();
+    await expect(dialog.getByText('A vendég érvényes bérlete nem erre a kezelésre szól.')).toBeVisible();
     await dialog.getByRole('button', { name: /^Reformer Pilates/ }).click();
     await expect(dialog.getByRole('button', { name: /Jelenlegi egyenleg 2 \/ 10/, pressed: true })).toBeVisible();
     await dialog.getByRole('button', { name: /1 Alkalom/ }).click();

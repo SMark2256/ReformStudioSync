@@ -1,4 +1,4 @@
-import { PassType, toAppError } from '@reform/shared';
+import { PassType, ServiceDto, toAppError } from '@reform/shared';
 import { useMutation } from '@tanstack/react-query';
 import React, { useState } from 'react';
 import { api } from '@/shared/api';
@@ -27,6 +27,7 @@ import { DAY_TICKET_FORM_HINT, PASS_TYPE_LABELS } from './labels';
 
 interface PassTemplateDialogProps {
   open: boolean;
+  services: ServiceDto[];
   onOpenChange: (open: boolean) => void;
   onCreated: () => void;
 }
@@ -35,6 +36,7 @@ interface PassTemplateDialogProps {
 // megnyitás az alapértékekkel indul.
 export const PassTemplateDialog: React.FC<PassTemplateDialogProps> = ({
   open,
+  services,
   onOpenChange,
   onCreated,
 }) => (
@@ -43,10 +45,11 @@ export const PassTemplateDialog: React.FC<PassTemplateDialogProps> = ({
       <DialogHeader>
         <DialogTitle>Új bérletsablon</DialogTitle>
         <DialogDescription>
-          Az eladható bérlet típusa, alkalomszáma, érvényessége és ára.
+          Melyik kezelésre szól a bérlet, hány alkalomra, meddig és mennyiért.
         </DialogDescription>
       </DialogHeader>
       <PassTemplateForm
+        services={services.filter((s) => s.isActive)}
         onClose={() => onOpenChange(false)}
         onCreated={onCreated}
       />
@@ -55,10 +58,12 @@ export const PassTemplateDialog: React.FC<PassTemplateDialogProps> = ({
 );
 
 const PassTemplateForm: React.FC<{
+  services: ServiceDto[];
   onClose: () => void;
   onCreated: () => void;
-}> = ({ onClose, onCreated }) => {
+}> = ({ services, onClose, onCreated }) => {
   const [name, setName] = useState('');
+  const [serviceId, setServiceId] = useState('');
   const [type, setType] = useState<PassType>(PassType.OCCASION_BASED);
   const [passes, setPasses] = useState<number>(10);
   const [days, setDays] = useState<number>(60);
@@ -82,9 +87,10 @@ const PassTemplateForm: React.FC<{
       aria-label="Új bérletsablon"
       onSubmit={(e) => {
         e.preventDefault();
-        if (!name.trim()) return;
+        if (!name.trim() || !serviceId) return;
         createTemplateMutation.mutate({
           name,
+          serviceId,
           type,
           totalPasses: type === PassType.OCCASION_BASED ? passes : null,
           // Napijegynél az érvényességet a szerver adja (zárásig); a mező kötelező, 1 nap.
@@ -112,6 +118,22 @@ const PassTemplateForm: React.FC<{
               onChange={(e) => setName(e.target.value)}
               placeholder="Pl. 10 alkalmas Hypoxi bérlet"
             />
+          )}
+        </FormField>
+        <FormField label="Melyik kezelésre szól" required className="sm:col-span-2">
+          {(id) => (
+            <Select value={serviceId} onValueChange={setServiceId}>
+              <SelectTrigger id={id} aria-required>
+                <SelectValue placeholder="Válassz kezelést" />
+              </SelectTrigger>
+              <SelectContent>
+                {services.map((service) => (
+                  <SelectItem key={service.id} value={service.id}>
+                    {service.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           )}
         </FormField>
         <FormField label="Típus">
@@ -187,7 +209,7 @@ const PassTemplateForm: React.FC<{
         <Button
           type="submit"
           variant="primary"
-          disabled={createTemplateMutation.isPending}
+          disabled={createTemplateMutation.isPending || !serviceId}
         >
           Bérletsablon hozzáadása
         </Button>

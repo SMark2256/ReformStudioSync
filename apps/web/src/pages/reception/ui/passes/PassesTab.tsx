@@ -28,6 +28,11 @@ const templateColumns: ResponsiveTableColumn<PassTemplateDto>[] = [
     cell: (t) => <span className="font-semibold">{t.name}</span>,
   },
   {
+    key: 'service',
+    header: 'Kezelés',
+    cell: (t) => t.serviceName ?? <Badge variant="warning">Nincs megadva, nem adható el</Badge>,
+  },
+  {
     key: 'passes',
     header: 'Alkalom',
     align: 'right',
@@ -111,6 +116,7 @@ export const PassesTab: React.FC<PassesTabProps> = ({
       <div className="grid grid-cols-1 gap-4 md:gap-6 2xl:grid-cols-2">
         <PassTemplatesCard
           templates={templates}
+          services={services}
           isAdmin={isAdmin}
           onRefreshAll={onRefreshAll}
         />
@@ -126,9 +132,10 @@ export const PassesTab: React.FC<PassesTabProps> = ({
 
 const PassTemplatesCard: React.FC<{
   templates: PassTemplateDto[];
+  services: ServiceDto[];
   isAdmin: boolean;
   onRefreshAll: () => void;
-}> = ({ templates, isAdmin, onRefreshAll }) => {
+}> = ({ templates, services, isAdmin, onRefreshAll }) => {
   const [dialogOpen, setDialogOpen] = useState(false);
 
   return (
@@ -164,6 +171,7 @@ const PassTemplatesCard: React.FC<{
       {isAdmin && (
         <PassTemplateDialog
           open={dialogOpen}
+          services={services}
           onOpenChange={setDialogOpen}
           onCreated={onRefreshAll}
         />

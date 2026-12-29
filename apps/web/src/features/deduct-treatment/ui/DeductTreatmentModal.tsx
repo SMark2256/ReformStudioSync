@@ -86,13 +86,7 @@ const DeductForm: React.FC<DeductTreatmentModalProps> = ({
 
   const treatmentServices = services.filter((s) => s.isActive);
 
-  const [selectedServiceId, setSelectedServiceId] = useState(() => {
-    const defaultService =
-      treatmentServices.find((s) => s.id === initialServiceId) ??
-      treatmentServices.find((s) => s.name.toLowerCase().includes('hypoxi')) ??
-      treatmentServices[0];
-    return defaultService?.id ?? '';
-  });
+  const [chosenServiceId, setChosenServiceId] = useState(initialServiceId ?? '');
 
   const guestOptions = withSelectableGuest(guests, initialGuest);
   const selectedGuest =
@@ -106,12 +100,18 @@ const DeductForm: React.FC<DeductTreatmentModalProps> = ({
     womenOnlyAccess(selectedGuest?.gender, isWomenOnly(serviceId)) === 'DENIED';
 
   // A szerver szabálya: csak aktív (számolt állapot) bérlet, és ha szolgáltatáshoz kötött, csak arra a kezelésre.
-  const activePasses = (selectedGuest?.passes ?? []).filter(
-    (p) =>
-      p.status === PassStatus.ACTIVE &&
-      passCoversService(p.serviceId, selectedServiceId) &&
-      !isBlocked(p.serviceId),
+  const openPasses = (selectedGuest?.passes ?? []).filter(
+    (p) => p.status === PassStatus.ACTIVE && !isBlocked(p.serviceId),
   );
+  // Ha a vendég bérletei egyetlen kezelésre szólnak, az a kijelölt; különben a recepciós választ
+  // (TICKET-78).
+  const passServiceIds = [...new Set(openPasses.map((p) => p.serviceId ?? ''))];
+  const onlyServiceId = passServiceIds.length === 1 ? passServiceIds[0] : '';
+  const selectedServiceId =
+    treatmentServices.find((s) => s.id === (chosenServiceId || onlyServiceId))?.id ?? '';
+  const activePasses = selectedServiceId
+    ? openPasses.filter((p) => passCoversService(p.serviceId, selectedServiceId))
+    : [];
 
   const selectedPass =
     activePasses.find((p) => p.id === passId) ??
@@ -185,6 +185,7 @@ const DeductForm: React.FC<DeductTreatmentModalProps> = ({
                 onChange={(guestId) => {
                   if (guestId === selectedGuestId) return;
                   setSelectedGuestId(guestId);
+                  setChosenServiceId('');
                   setPassId(null);
                   setNote('');
                   setShowErrors(false);
@@ -227,7 +228,7 @@ const DeductForm: React.FC<DeductTreatmentModalProps> = ({
                       disabled={isBlocked(srv.id)}
                       onClick={() => {
                         if (srv.id !== selectedServiceId) setPassId(null);
-                        setSelectedServiceId(srv.id);
+                        setChosenServiceId(srv.id);
                       }}
                       className={`${optionClassName} flex-col items-start gap-0.5 p-3 text-left`}
                     >
@@ -261,12 +262,17 @@ const DeductForm: React.FC<DeductTreatmentModalProps> = ({
                 Aktív bérlet ({activePasses.length} elérhető)
               </h3>
 
-              {activePasses.length === 0 ? (
+              {openPasses.length > 0 && !selectedServiceId ? (
+                <p className="text-[13px] text-muted-foreground">
+                  A vendégnek több kezelésre is van bérlete. Válaszd ki, melyikre jött.
+                </p>
+              ) : activePasses.length === 0 ? (
                 <Alert variant="destructive" className="flex-wrap items-center">
                   <AlertDescription>
-                    <AlertTitle>Nincs felhasználható aktív bérlet.</AlertTitle>A
-                    vendégnek nincs érvényes bérlete, vagy minden alkalma
-                    elfogyott, illetve fagyasztva van.
+                    <AlertTitle>Nincs felhasználható aktív bérlet.</AlertTitle>
+                    {openPasses.length > 0
+                      ? 'A vendég érvényes bérlete nem erre a kezelésre szól.'
+                      : 'A vendégnek nincs érvényes bérlete, vagy minden alkalma elfogyott, illetve fagyasztva van.'}
                   </AlertDescription>
                   {selectedGuest && onOpenSellPass && (
                     <Button
