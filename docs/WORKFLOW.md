@@ -108,6 +108,12 @@ A Koordinátor a `main` merge után (a példa a v0.3):
    Az Újdonságok-teszt (`entities/release-note/model/releaseNotes.test.ts`) elbukik, ha egy bejegyzés verziója nagyobb a `package.json`-énál, vagy ha egy 0.3-tól kezdődő bejegyzésnek nincs `jiraKey`-je.
 5. Jelentés a Megrendelőnek: a Release linkje és az új demós verzió.
 
+### 2.6. Béta ág (`beta`)
+
+- A `beta` a `demo` kipróbált állapota, valódi vendégeknek. Csak a `demo`-ról kap változást (PR `demo` → `beta`), saját fejlesztés nincs rajta, így a két ág kódja nem válik szét.
+- A `beta` ágból készült build elrejti a **Demó módot** (menüpont, `/demo` oldal, a bejelentkezőoldal linkje) és a recepció **tesztkártyáit**. A kapcsoló: `VITE_BETA` (`apps/web/src/shared/config/beta.ts`); a Cloudflare buildben az ág neve állítja be, helyben `VITE_BETA=true`.
+- Külön API és adatbázis nincs: a béta is a `demo` ágról futó közös API-t használná. A saját címéhez a Renderen a `CORS_ORIGIN` listájába fel kell venni a béta címét; ez még nem történt meg.
+
 ---
 
 ## 3. Újdonságok bejegyzés (`apps/web/src/entities/release-note/model/releaseNotes.ts`)

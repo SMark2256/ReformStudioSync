@@ -1,3 +1,5 @@
+import { isBetaBuild } from '@/shared/config';
+
 /**
  * Demó mód: csak ilyenkor szabad hálózati hibánál a kliensoldali mock-motorra
  * (`mock-engine.ts`) visszaesni. Élesben egy kitalált adaton alapuló beléptetés,
@@ -5,11 +7,11 @@
  *
  * Demó mód, ha
  * - a build `VITE_DEMO_MODE=true`-val készült (helyi fejlesztés API nélkül, E2E), vagy
- * - a `/demo` sandbox oldalon vagyunk (ott a mock-adatok a lényeg).
+ * - a `/demo` sandbox oldalon vagyunk (ott a mock-adatok a lényeg); a bétában nincs ilyen oldal.
  */
 export function isDemoMode(): boolean {
   if (import.meta.env.VITE_DEMO_MODE === 'true') return true;
-  if (typeof window === 'undefined') return false;
+  if (typeof window === 'undefined' || isBetaBuild()) return false;
   return window.location.pathname.replace(/\/+$/, '') === '/demo';
 }
 
@@ -25,9 +27,10 @@ const LOCAL_HOSTNAMES = new Set(['localhost', '127.0.0.1']);
  * - a host `demo-`-val kezdődik (Cloudflare demó preview), vagy
  * - `localhost` / `127.0.0.1` (helyi fejlesztés).
  *
- * Élesben (`reformstudiosync.…workers.dev`) hamis.
+ * Élesben (`reformstudiosync.…workers.dev`) és a bétában hamis.
  */
 export function isTestEnvironment(hostname?: string): boolean {
+  if (isBetaBuild()) return false;
   if (isDemoMode()) return true;
   const host =
     hostname ?? (typeof window === 'undefined' ? '' : window.location.hostname);

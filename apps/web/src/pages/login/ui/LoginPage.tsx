@@ -5,6 +5,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { ThemeToggleButton } from '@/features/toggle-theme';
 import { VersionBadge } from '@/widgets/version-changelog';
 import { api } from '@/shared/api';
+import { isBetaBuild } from '@/shared/config';
 import { notify } from '@/shared/lib/notify';
 import { useAuthStore } from '@/shared/auth';
 import { Alert, Button, Card, CardContent, Input, Label } from '@/shared/ui';
@@ -257,9 +258,11 @@ export const LoginPage: React.FC = () => {
           </div>
 
           <div className="flex flex-col items-center gap-2 border-t border-border pt-5">
-            <Button variant="link" asChild>
-              <Link to="/demo">Interaktív Demo és tesztelői oldal (/demo)</Link>
-            </Button>
+            {!isBetaBuild() && (
+              <Button variant="link" asChild>
+                <Link to="/demo">Interaktív Demo és tesztelői oldal (/demo)</Link>
+              </Button>
+            )}
             <Button variant="link" asChild>
               <Link to="/monitor">Vendégmonitor megnyitása (/monitor)</Link>
             </Button>

@@ -8,6 +8,9 @@ const { version: appVersion } = JSON.parse(
   readFileSync(path.resolve(__dirname, '../../package.json'), 'utf8'),
 ) as { version: string };
 
+// A `beta` ág Cloudflare buildje béta build (`shared/config/beta.ts`); helyben `VITE_BETA=true`.
+if (process.env.WORKERS_CI_BRANCH === 'beta') process.env.VITE_BETA = 'true';
+
 export default defineConfig({
   plugins: [react()],
   define: {
