@@ -534,6 +534,8 @@ export interface RecordPaymentRequestDto {
   membershipDueId?: string | null;
   passId?: string | null;
   note?: string;
+  /** A befizetési szándék kulcsa (TICKET-80): ismételt kérés nem könyvel másodszor. */
+  operationKey?: string;
 }
 
 export interface OfflineScanItemDto {

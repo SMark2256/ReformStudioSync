@@ -90,6 +90,7 @@ export const APP_ERROR_CATALOG = {
   'PAYMENT.AMOUNT_NOT_POSITIVE': { status: 400, message: 'A befizetett összegnek pozitívnak kell lennie.', action: 'notify' },
   'PAYMENT.MULTIPLE_TARGETS': { status: 400, message: 'Egy befizetés allokáció egyszerre csak egy célhoz (havi tagdíj VAGY bérlet) rendelhető.', action: 'notify' },
   'PAYMENT.NOT_FOUND': { status: 404, message: 'A fizetési tétel nem található.', action: 'notify' },
+  'PAYMENT.ALREADY_RECORDED': { status: 409, message: 'Az előző próbálkozás már rögzített egy befizetést, de az más adatokkal ment be, vagy azóta sztornózták. Nézd meg a vendég befizetéseit, mielőtt újra rögzítenéd.', action: 'reload' },
   'PAYMENT.ALREADY_CANCELLED': { status: 400, message: 'Ez a fizetési tétel már sztornózva lett.', action: 'notify' },
 
   // Időpontfoglalás (TICKET-57)

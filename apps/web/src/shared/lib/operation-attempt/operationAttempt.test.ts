@@ -1,16 +1,16 @@
 import { appError } from '@reform/shared';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { createSaleAttempt } from './saleAttempt';
+import { createOperationAttempt } from './operationAttempt';
 
-/** TICKET-80: mikor számít ugyanannak az eladásnak az újrapróbálás. */
-describe('createSaleAttempt', () => {
+/** TICKET-80: mikor számít ugyanannak a műveletnek az újrapróbálás. */
+describe('createOperationAttempt', () => {
   const sale = { guestId: 'g1', passTemplateId: 't1' };
   const other = { guestId: 'g1', passTemplateId: 't2' };
-  let attempt: ReturnType<typeof createSaleAttempt>;
+  let attempt: ReturnType<typeof createOperationAttempt>;
 
   beforeEach(() => {
     let next = 0;
-    attempt = createSaleAttempt(() => `kulcs-${++next}`);
+    attempt = createOperationAttempt(() => `kulcs-${++next}`);
   });
 
   it('elveszett válasz után ugyanaz a kulcs, módosított tartalommal is, amíg az ablak nyitva van', () => {

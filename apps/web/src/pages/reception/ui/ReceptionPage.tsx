@@ -17,6 +17,7 @@ import {
 import { api } from '@/shared/api';
 import { handleAppError } from '@/shared/lib/errors';
 import { notify } from '@/shared/lib/notify';
+import { createOperationAttempt } from '@/shared/lib/operation-attempt';
 import { useOfflineQueueStore } from '@/entities/check-in';
 import { useScannerChannelStore } from '@/entities/check-in';
 import { DISPLAY_DEVICES_QUERY_KEY } from '@/entities/display-device';
@@ -28,7 +29,7 @@ import {
   getTreatmentPreselection,
 } from '@/features/deduct-treatment';
 import { RecordPaymentModal } from '@/features/record-payment';
-import { createSaleAttempt, SellPassModal } from '@/features/sell-pass';
+import { SellPassModal } from '@/features/sell-pass';
 import {
   getReceptionTab,
   RECEPTION_TAB_ROUTES,
@@ -282,9 +283,18 @@ export const ReceptionPage: React.FC = () => {
     },
   });
 
+  // Megszakadt befizetés újrapróbálása ugyanazzal a kulccsal megy, mint az eladásnál (TICKET-80).
+  const [paymentAttempt] = useState(() => createOperationAttempt());
+  const closePaymentModal = () => {
+    paymentAttempt.closed();
+    setPaymentModalState({ isOpen: false, guest: null });
+  };
   const recordPaymentMutation = useMutation({
-    mutationFn: api.recordPayment,
+    mutationFn: (payment: Omit<Parameters<typeof api.recordPayment>[0], 'operationKey'>) =>
+      api.recordPayment({ ...payment, operationKey: paymentAttempt.keyFor(payment) }),
+    onError: (error) => paymentAttempt.failed(error),
     onSuccess: (payment) => {
+      paymentAttempt.succeeded();
       notify.success(
         `Befizetés rögzítve: ${payment.guestName}`,
         `${payment.amount.toLocaleString('hu-HU')} Ft (${payment.note ?? 'Befizetés'})`,
@@ -378,7 +388,7 @@ export const ReceptionPage: React.FC = () => {
   }, [isOnline, offlineQueue.length, syncOfflineQueue]);
 
   // Megszakadt eladás újrapróbálása ugyanazzal a kulccsal megy, így nem könyvel kétszer (TICKET-80).
-  const [saleAttempt] = useState(() => createSaleAttempt());
+  const [saleAttempt] = useState(() => createOperationAttempt());
   const closeSellModal = () => {
     saleAttempt.closed();
     setSellModalState({ isOpen: false, guest: null });
@@ -745,7 +755,7 @@ export const ReceptionPage: React.FC = () => {
         guests={guestList}
         preselectedDueId={paymentModalState.preselectedDueId}
         isSubmitting={recordPaymentMutation.isPending}
-        onClose={() => setPaymentModalState({ isOpen: false, guest: null })}
+        onClose={closePaymentModal}
         onConfirmPayment={(data) => recordPaymentMutation.mutate(data)}
       />
 
