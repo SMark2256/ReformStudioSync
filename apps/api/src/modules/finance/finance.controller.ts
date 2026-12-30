@@ -27,6 +27,7 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  Length,
   Min,
 } from 'class-validator';
 import { CurrentUser } from '../../common/current-user.decorator';
@@ -63,6 +64,15 @@ export class RecordPaymentDto {
   @IsOptional()
   @IsString()
   note?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'A befizetési szándék egyedi kulcsa (TICKET-80). Ugyanazzal a kulccsal az eredeti befizetés jár vissza, új könyvelés nélkül. A régi kliens nem küldi.',
+  })
+  @IsOptional()
+  @IsString()
+  @Length(8, 100)
+  operationKey?: string;
 }
 
 export class CreateMembershipInputDto {

@@ -111,7 +111,7 @@ const MONITOR_CONFIG_KEY = 'reform-studio-monitor-greeting-seconds';
 const TOURS_KEY = 'reform-studio-mock-tours';
 
 type MockCheckIn = LoggedCheckInDto & { idempotencyKey?: string };
-/** Az eladás ismétlésvédelme (TICKET-80), mint az API `payments.operation_key` oszlopa. */
+/** Az eladás és a befizetés ismétlésvédelme (TICKET-80), mint az API `payments.operation_key` oszlopa. */
 type MockPayment = PaymentDto & { operationKey?: string; operationContent?: string };
 
 export interface MockDatabaseState {
@@ -2748,6 +2748,18 @@ class MockStudioEngine {
 
   recordPayment(input: RecordPaymentRequestDto): PaymentDto {
     const state = this.load();
+    // Ismételt kérés: az eredeti befizetés, új könyvelés nélkül (TICKET-80, mint az API-n).
+    const { operationKey, ...content } = input;
+    const operationContent = JSON.stringify(content);
+    const recorded = operationKey
+      ? state.payments.find((p) => p.operationKey === operationKey)
+      : undefined;
+    if (recorded) {
+      if (recorded.isCancelled || recorded.operationContent !== operationContent) {
+        throw appError('PAYMENT.ALREADY_RECORDED');
+      }
+      return recorded;
+    }
     const guest = state.guests.find((g) => g.id === input.guestId);
     if (!guest) throw appError('GUEST.NOT_FOUND');
     if (input.amountHuf <= 0)
@@ -2790,7 +2802,8 @@ class MockStudioEngine {
     }
 
     const payId = `pay-${Date.now()}`;
-    const payment: PaymentDto = {
+    const payment: MockPayment = {
+      ...(operationKey ? { operationKey, operationContent } : {}),
       id: payId,
       studioId: DEFAULT_STUDIO_ID,
       guestId: guest.id,
