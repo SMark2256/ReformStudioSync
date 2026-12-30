@@ -94,7 +94,7 @@ A frontend statikus SPA-ként fut Cloudflare Workers Static Assets-en (`apps/web
    - **Root directory:** `/` (repo gyökér)
    - **Build command:** `npm run build:web`
    - **Deploy command:** `npm --workspace=@reform/web run deploy`
-   - **Build variables:** `VITE_API_URL`, `VITE_WS_URL` (lásd fent)
+   - **Build variables:** `VITE_API_URL`, `VITE_WS_URL` (lásd fent). Az éles és a preview build változói külön vannak; ha a `VITE_API_URL` hiányzik, a build a `vite.config.ts`-ben megadott közös API-t használja.
 3. A kapott `https://reformstudiosync.<fiók>.workers.dev` címet add meg a Renderen a `CORS_ORIGIN` értékeként.
 
 ### 3.4. UptimeRobot (Render Spin-Down & Supabase Pause Megelőzése)
