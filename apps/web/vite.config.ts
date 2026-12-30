@@ -11,6 +11,12 @@ const { version: appVersion } = JSON.parse(
 // A `beta` ág Cloudflare buildje béta build (`shared/config/beta.ts`); helyben `VITE_BETA=true`.
 if (process.env.WORKERS_CI_BRANCH === 'beta') process.env.VITE_BETA = 'true';
 
+// A `VITE_API_URL` nélküli Cloudflare build is a közös API-t hívja, ne a látogató saját gépét
+// (`localhost`): a főcím emiatt nem töltött be adatot. A Cloudflare-ben megadott érték az erősebb.
+if (process.env.WORKERS_CI_BRANCH && !process.env.VITE_API_URL) {
+  process.env.VITE_API_URL = 'https://reform-studio-api.onrender.com/api';
+}
+
 export default defineConfig({
   plugins: [react()],
   define: {
