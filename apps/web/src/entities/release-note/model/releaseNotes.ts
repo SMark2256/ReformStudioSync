@@ -109,6 +109,16 @@ export const getJiraIssueUrl = (jiraKey: string): string =>
 
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    id: 'v0.5-live-without-demo',
+    version: '0.5',
+    date: '2027-01-02',
+    kind: 'IMPROVEMENT',
+    title: 'Az éles címen nincs Demó mód',
+    summary:
+      'A stúdió éles címén nem látszik a Demó mód és a recepció tesztkártyái, így munka közben csak valódi vendégekkel találkozol. Gyakorolni a demó címén lehet.',
+    jiraKey: 'TICKET-76',
+  },
+  {
     id: 'v0.5-payment-recorded-once',
     version: '0.5',
     date: '2026-12-30',

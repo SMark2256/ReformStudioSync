@@ -27,7 +27,7 @@ const LOCAL_HOSTNAMES = new Set(['localhost', '127.0.0.1']);
  * - a host `demo-`-val kezdődik (Cloudflare demó preview), vagy
  * - `localhost` / `127.0.0.1` (helyi fejlesztés).
  *
- * Élesben (`reformstudiosync.…workers.dev`) és a bétában hamis.
+ * A főcímen (`reformstudiosync.…workers.dev`, béta build) és a `beta` ágon hamis.
  */
 export function isTestEnvironment(hostname?: string): boolean {
   if (isBetaBuild()) return false;
