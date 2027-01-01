@@ -108,11 +108,13 @@ A Koordinátor a `main` merge után (a példa a v0.3):
    Az Újdonságok-teszt (`entities/release-note/model/releaseNotes.test.ts`) elbukik, ha egy bejegyzés verziója nagyobb a `package.json`-énál, vagy ha egy 0.3-tól kezdődő bejegyzésnek nincs `jiraKey`-je.
 5. Jelentés a Megrendelőnek: a Release linkje és az új demós verzió.
 
-### 2.6. Béta ág (`beta`)
+### 2.6. Béta: a főcím (`main`) és a `beta` ág
 
-- A `beta` a `demo` kipróbált állapota, valódi vendégeknek. Csak a `demo`-ról kap változást (PR `demo` → `beta`), saját fejlesztés nincs rajta, így a két ág kódja nem válik szét.
-- A `beta` ágból készült build elrejti a **Demó módot** (menüpont, `/demo` oldal, a bejelentkezőoldal linkje) és a recepció **tesztkártyáit**. A kapcsoló: `VITE_BETA` (`apps/web/src/shared/config/beta.ts`); a Cloudflare buildben az ág neve állítja be, helyben `VITE_BETA=true`.
-- Külön API és adatbázis nincs: a béta is a `demo` ágról futó közös API-t használná. A saját címéhez a Renderen a `CORS_ORIGIN` listájába fel kell venni a béta címét; ez még nem történt meg.
+- A bétát a valódi vendégek a főcímen használják: `reformstudiosync.devdemos.workers.dev`, a `main` ágból, a 2.5 szerinti kiadással (a Megrendelő döntése, 2026-12-30).
+- A `beta` ág tartalék: csak a `demo`-ról kap változást (PR `demo` → `beta`), saját fejlesztés nincs rajta. A kiadáshoz nem kell.
+- A `main` és a `beta` ágból készült build elrejti a **Demó módot** (menüpont, `/demo` oldal, a bejelentkezőoldal linkje) és a recepció **tesztkártyáit**. A kapcsoló: `VITE_BETA` (`apps/web/src/shared/config/beta.ts`); a Cloudflare buildben az ág neve állítja be, helyben `VITE_BETA=true`.
+- Külön API és adatbázis nincs: a főcím is a `demo` ágról futó közös API-t használja, ezért a `demo`-ra merge-ölt API-változás azonnal élesben is fut. A `beta-…` előnézeti cím nincs a Render `CORS_ORIGIN` listájában, így az nem tölt be adatot.
+- A levelek linkjeinek címe a Renderen a `PUBLIC_WEB_URL`; a bétához a főcímre kell mutatnia.
 
 ---
 

@@ -8,8 +8,9 @@ const { version: appVersion } = JSON.parse(
   readFileSync(path.resolve(__dirname, '../../package.json'), 'utf8'),
 ) as { version: string };
 
-// A `beta` ág Cloudflare buildje béta build (`shared/config/beta.ts`); helyben `VITE_BETA=true`.
-if (process.env.WORKERS_CI_BRANCH === 'beta') process.env.VITE_BETA = 'true';
+// A `main` (főcím) és a `beta` ág Cloudflare buildje béta build (`shared/config/beta.ts`): valódi
+// vendégek használják. Helyben `VITE_BETA=true`.
+if (['main', 'beta'].includes(process.env.WORKERS_CI_BRANCH ?? '')) process.env.VITE_BETA = 'true';
 
 // A `VITE_API_URL` nélküli Cloudflare build is a közös API-t hívja, ne a látogató saját gépét
 // (`localhost`): a főcím emiatt nem töltött be adatot. A Cloudflare-ben megadott érték az erősebb.

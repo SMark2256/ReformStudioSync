@@ -608,7 +608,7 @@ Ez szolgáltatási levél: a recepció is küldheti, és hozzájárulás nélkü
 
 - **Újdonságok** (oldalsáv alja): a legutóbbi változások típus szerint szűrhetően; a **Részletek** gombbal nyitható. Ha egy új oldal vagy funkció megtekinthető, a kártya gombja egyből oda visz.
 - **Verzió:** a profilpanelben, a bejelentkezőoldalon és a Vendégmonitoron mindig a futó verzió látszik; a verziószámra kattintva verziónként lenyitható változáslista nyílik.
-- **Demó mód** (oldalsáv alja, `/demo`): tesztvendégekkel és virtuális vonalkódolvasóval gyakorolhatsz, az éles adatok nem változnak.
+- **Demó mód** (oldalsáv alja, `/demo`; csak a demó címén, a stúdió éles címén nem látszik): tesztvendégekkel és virtuális vonalkódolvasóval gyakorolhatsz, az éles adatok nem változnak.
 
 ---
 
