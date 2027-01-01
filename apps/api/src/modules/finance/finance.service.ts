@@ -26,8 +26,22 @@ import {
   TodayDashboardDto,
   womenOnlyAccess,
 } from '@reform/shared';
+import { createHash } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { refreshPassDebtSince } from '../passes/pass-debt';
+
+/** A befizetési kérés tartalmának lenyomata, a kulcs nélkül. */
+function paymentHash(dto: RecordPaymentRequestDto): string {
+  const content = [
+    dto.guestId,
+    dto.amountHuf,
+    dto.paymentMethod,
+    dto.membershipDueId || null,
+    dto.passId || null,
+    dto.note?.trim() || null,
+  ];
+  return createHash('sha256').update(JSON.stringify(content)).digest('hex');
+}
 
 @Injectable()
 export class FinanceService {
@@ -149,6 +163,8 @@ export class FinanceService {
    * Önálló befizetés rögzítése (POST /api/payments)
    * Támogatja a havi esedékességhez (MembershipDue - részbefizetés vagy teljes rendezés)
    * vagy bérlethez (GuestPass) történő hozzárendelést (PaymentAllocation).
+   * Ismételt kérésnél (`operationKey`, TICKET-80) az eredeti befizetés jár vissza: az egymás utánit
+   * a keresés, a párhuzamosat a `payments` egyedi kulcsa fogja meg (a vesztes tranzakció visszagördül).
    */
   async recordPayment(
     dto: RecordPaymentRequestDto,
@@ -162,6 +178,64 @@ export class FinanceService {
       throw appError('PAYMENT.MULTIPLE_TARGETS');
     }
 
+    if (!dto.operationKey) return this.createPayment(dto, staffUserId, studioId);
+    const recorded = await this.findRecordedPayment(dto, studioId);
+    if (recorded) return recorded;
+    try {
+      return await this.createPayment(dto, staffUserId, studioId);
+    } catch (err) {
+      const winner =
+        (err as { code?: string }).code === 'P2002'
+          ? await this.findRecordedPayment(dto, studioId)
+          : null;
+      if (winner) return winner;
+      throw err;
+    }
+  }
+
+  /** A kulccsal már rögzített befizetés; más tartalmú vagy azóta sztornózott tételnél hiba. */
+  private async findRecordedPayment(
+    dto: RecordPaymentRequestDto,
+    studioId: string,
+  ): Promise<PaymentDto | null> {
+    const payment = await this.prisma.payment.findFirst({
+      where: { studioId, operationKey: dto.operationKey },
+      include: {
+        guest: true,
+        guestPass: { include: { passTemplate: true } },
+        recordedBy: true,
+        allocations: { include: { membershipDue: true } },
+      },
+    });
+    if (!payment) return null;
+    if (payment.isCancelled || payment.operationHash !== paymentHash(dto)) {
+      throw appError('PAYMENT.ALREADY_RECORDED');
+    }
+    const due = payment.allocations.find((a) => a.membershipDueId)?.membershipDue;
+    return {
+      id: payment.id,
+      studioId: payment.studioId,
+      guestId: payment.guestId,
+      guestName: `${payment.guest.lastName} ${payment.guest.firstName}`,
+      guestPassId: payment.guestPassId,
+      passName: payment.guestPass?.passTemplate?.name ?? null,
+      membershipDueId: due?.id ?? null,
+      membershipPeriod: due?.period ?? null,
+      recordedByUserId: payment.recordedByUserId,
+      recordedByName: payment.recordedBy.name,
+      amount: Number(payment.amount),
+      paymentMethod: payment.paymentMethod as unknown as PaymentMethod,
+      isCancelled: payment.isCancelled,
+      note: payment.note,
+      createdAt: payment.createdAt.toISOString(),
+    };
+  }
+
+  private createPayment(
+    dto: RecordPaymentRequestDto,
+    staffUserId: string,
+    studioId: string,
+  ): Promise<PaymentDto> {
     return this.prisma.$transaction(async (tx) => {
       const guest = await tx.guest.findFirst({
         where: { id: dto.guestId, studioId },
@@ -222,6 +296,9 @@ export class FinanceService {
           amount: dto.amountHuf,
           paymentMethod: dto.paymentMethod,
           note: noteText,
+          ...(dto.operationKey
+            ? { operationKey: dto.operationKey, operationHash: paymentHash(dto) }
+            : {}),
         },
         include: {
           guest: true,

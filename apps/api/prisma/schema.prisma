@@ -398,7 +398,7 @@ model Payment {
   paymentMethod    PaymentMethod @map("payment_method")
   isCancelled      Boolean       @default(false) @map("is_cancelled")
   note             String?
-  /// Az eladási szándék kulcsa (TICKET-80): ugyanaz a kérés másodszor nem könyvel.
+  /// Az eladási vagy befizetési szándék kulcsa (TICKET-80): ugyanaz a kérés másodszor nem könyvel.
   operationKey     String?       @map("operation_key")
   /// A kérés tartalmának lenyomata; ugyanaz a kulcs más tartalommal hiba.
   operationHash    String?       @map("operation_hash")

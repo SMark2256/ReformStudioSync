@@ -34,4 +34,23 @@ describe('mock-engine — ismételt eladás', () => {
     mockStudioEngine.sellPass({ ...data, operationKey: 'eladas-2' });
     expect(revenue()).toBe(after + first.amount);
   });
+
+  it('befizetés ugyanazzal a kulccsal: egyszer könyvel; más összeggel hiba', () => {
+    const data = {
+      guestId: mockStudioEngine.getGuests()[0].id,
+      amountHuf: 3000,
+      paymentMethod: PaymentMethod.CASH,
+      operationKey: 'befizetes-1',
+    };
+    const before = revenue();
+    const first = mockStudioEngine.recordPayment(data);
+    expect(mockStudioEngine.recordPayment(data).id).toBe(first.id);
+    expect(revenue()).toBe(before + 3000);
+    expect(() => mockStudioEngine.recordPayment({ ...data, amountHuf: 4000 })).toThrowError(
+      expect.objectContaining({ code: 'PAYMENT.ALREADY_RECORDED' }),
+    );
+
+    mockStudioEngine.recordPayment({ ...data, operationKey: 'befizetes-2' });
+    expect(revenue()).toBe(before + 6000);
+  });
 });
